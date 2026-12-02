@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -13,6 +13,9 @@ import {
   validateDeployment,
   databaseIdentity,
   formatEnvValue,
+  assertPushTargets,
+  pushPayload,
+  pushBatch,
 } from './env-vercel.mjs';
 const base = () => ({
   version: 1,
@@ -21,6 +24,98 @@ const base = () => ({
   shared: { OPENAI_API_KEY: 'shared-secret' },
   preview: {},
   production: {},
+});
+test('shared records require every affected target and identical intended values', () => {
+  const manifest = base();
+  const record = [{ key: 'OPENAI_API_KEY', target: ['production', 'preview'] }];
+  assert.doesNotThrow(() => assertPushTargets(manifest, ['preview', 'production'], record));
+  assert.throws(() => assertPushTargets(manifest, ['preview'], record), /Split/);
+  assert.throws(
+    () =>
+      assertPushTargets(
+        manifest,
+        ['preview', 'production'],
+        [{ ...record[0], target: ['preview', 'production', 'development'] }],
+      ),
+    /Split/,
+  );
+  manifest.preview.OPENAI_API_KEY = 'different-preview-value';
+  assert.throws(() => assertPushTargets(manifest, ['preview', 'production'], record), /Split/);
+});
+test('batch payload groups equal values but isolates environment-specific values', () => {
+  const m = base();
+  m.preview.PUBLIC_URL = 'https://preview.example.com';
+  m.production.PUBLIC_URL = 'https://production.example.com';
+  const payload = pushPayload(m, ['preview', 'production']);
+  assert.deepEqual(
+    payload.find((p) => p.key === 'OPENAI_API_KEY'),
+    {
+      key: 'OPENAI_API_KEY',
+      value: 'shared-secret',
+      type: 'sensitive',
+      target: ['preview', 'production'],
+    },
+  );
+  assert.deepEqual(
+    payload.filter((p) => p.key === 'PUBLIC_URL').map((p) => p.target),
+    [['preview'], ['production']],
+  );
+});
+test('batch requests serialize JSON, refuse redirects and hide server errors', async () => {
+  const m = { ...base(), project: { id: 'project', orgId: 'team', kind: 'web' } };
+  await pushBatch(m, ['preview'], 'test-token', async (url, options) => {
+    assert.match(url, /^https:\/\/api.vercel.com\//);
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.headers['Content-Type'], 'application/json');
+    assert.equal(JSON.parse(options.body)[0].value, 'shared-secret');
+    return { ok: true, json: async () => ({ failed: [] }) };
+  });
+  await assert.rejects(
+    pushBatch(m, ['preview'], 'test-token', async () => ({
+      ok: true,
+      json: async () => ({ failed: [{ value: 'shared-secret' }] }),
+    })),
+    (error) => !error.message.includes('shared-secret') && /partial/.test(error.message),
+  );
+});
+test('push uses the current CLI JSON option without exposing values', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bonde-env-cli-'));
+  try {
+    const executable = join(dir, 'vercel');
+    writeFileSync(
+      executable,
+      `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args[0] === 'env' && args[1] === 'ls') {
+  if (!args.includes('--json') || args.includes('--format')) process.exit(2);
+  process.stdout.write(JSON.stringify({envs: []}));
+}
+`,
+    );
+    chmodSync(executable, 0o700);
+    const manifest = {
+      ...base(),
+      project: { kind: 'web', id: 'test-project', orgId: 'test-team' },
+    };
+    const file = join(dir, 'manifest.json');
+    writeFileSync(file, JSON.stringify(manifest));
+    const script = new URL('./env-vercel.mjs', import.meta.url).pathname;
+    const result = spawnSync(process.execPath, [script, 'push', '--file', file], {
+      cwd: dir,
+      env: {
+        ...process.env,
+        PATH: `${dir}:${process.env.PATH}`,
+        BONDE_TARGET: 'preview',
+        VERCEL_TOKEN: '',
+      },
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Synced preview: OPENAI_API_KEY/);
+    assert.doesNotMatch(result.stdout + result.stderr, /shared-secret/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 test('empty values never enter create/update plans and valid false/zero values survive', () => {
   const m = normalize({ ...base(), preview: { EMPTY: '', NULL: null, FLAG: false, COUNT: 0 } });

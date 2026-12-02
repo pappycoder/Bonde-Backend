@@ -76,6 +76,20 @@ serverless lifetimes are not reliable job runners. Keep background jobs enabled
 on a long-running deployment; `BONDE_ENABLE_BACKGROUND_JOBS=true` is an explicit
 opt-in for environments that need those timers.
 
+Finance commands attempt their operation during the initiating request. Provider
+event callbacks also process their own persisted inbox event before responding;
+verified deposits attempt their queued treasury sweep in that same request.
+Transient callback failures return 503 with a durable `RETRY` inbox record.
+This avoids waiting for the next polling tick on the normal finance path.
+Keep recovery scheduling until durable event delivery is configured: an
+interrupted callback, missing provider callback, pending operation, scheduled
+reminder, renewal or expiry cleanup still needs a later invocation. Disabling
+the runner alone is not a complete migration to event-driven processing.
+
+Vercel Queues support is available through `BONDE_JOB_MODE=queue`. See
+[the queue rollout guide](docs/vercel-queues.md) to deploy the private consumer,
+seed existing work, and retire the external polling runner safely.
+
 **Auth (BFF over Supabase):** registration and password recovery are brokered by
 this API against Supabase Auth so clients never hold the service-role key.
 See `POST /api/auth/register` → `POST /api/auth/verify-email` →

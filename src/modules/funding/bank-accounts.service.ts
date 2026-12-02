@@ -59,7 +59,7 @@ export class BankAccountsService {
   } as const;
 
   async list() {
-    this.capabilities.assertCurrency('NGN');
+    this.capabilities.assertBanking();
     const data = await this.client.banks();
     if (!Array.isArray(data)) throw new ServiceUnavailableException('Could not load banks');
     return data.map((value) => {
@@ -69,7 +69,7 @@ export class BankAccountsService {
   }
 
   async resolve(bankCode: string, accountNumber: string) {
-    this.capabilities.assertCurrency('NGN');
+    this.capabilities.assertBanking();
     const data = object(await this.client.resolve(bankCode, accountNumber));
     const accountName = string(data.accountName);
     if (!accountName) throw new BadRequestException('Could not verify this bank account');

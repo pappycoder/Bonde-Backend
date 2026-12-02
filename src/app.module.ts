@@ -1,7 +1,11 @@
 import { Module } from '@nestjs/common';
 import { AiMonitoringModule } from './modules/ai-monitoring/ai-monitoring.module.js';
 import { ConfigModule, ConfigService } from '@nestjs/config';
-import { APP_FILTER, APP_GUARD, Reflector } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR, Reflector } from '@nestjs/core';
+import { QueueJobsModule } from './common/jobs/queue-jobs.module.js';
+import { QueueJobsInterceptor } from './common/jobs/queue-jobs.interceptor.js';
+import { QueueDispatcher } from './common/jobs/queue-dispatcher.service.js';
+import { QueueJobsController } from './common/jobs/queue-jobs.controller.js';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { LoggerModule } from 'nestjs-pino';
 import { AppController } from './app.controller.js';
@@ -48,6 +52,7 @@ import { PrismaModule } from './prisma/prisma.module.js';
 
 @Module({
   imports: [
+    QueueJobsModule,
     AiMonitoringModule,
     ConfigModule.forRoot({
       isGlobal: true,
@@ -149,8 +154,10 @@ import { PrismaModule } from './prisma/prisma.module.js';
     FinanceModule,
     CommonModule,
   ],
-  controllers: [AppController],
+  controllers: [AppController, QueueJobsController],
   providers: [
+    QueueDispatcher,
+    { provide: APP_INTERCEPTOR, useClass: QueueJobsInterceptor },
     AppService,
     {
       provide: APP_GUARD,

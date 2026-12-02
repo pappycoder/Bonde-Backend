@@ -272,7 +272,7 @@ export class FinanceController {
     });
   }
   @Get('banks') banks() {
-    this.capabilities.assertCurrency('NGN');
+    this.capabilities.assertBanking();
     return this.safe.banks().then((data) => {
       if (!Array.isArray(data)) throw new ServiceUnavailableException('Could not load banks');
       return data.map((value) => {
@@ -284,7 +284,7 @@ export class FinanceController {
   @Post('resolve-account')
   @StrictThrottle()
   async resolve(@Body() dto: FinanceBankRecipientDto) {
-    this.capabilities.assertCurrency('NGN');
+    this.capabilities.assertBanking();
     const data = object(await this.safe.resolve(dto.bankCode, dto.accountNumber));
     return { accountName: string(data.accountName), accountNumber: dto.accountNumber };
   }
@@ -383,9 +383,15 @@ export class FinanceWebhooksController {
         'authorization.declined',
       ].includes(type)
     )
-      return this.events.receive('sudo', type, string(data._id), {
-        deliveryId: string(payload._id),
-      });
+      return this.events.receive(
+        'sudo',
+        type,
+        string(data._id),
+        {
+          deliveryId: string(payload._id),
+        },
+        true,
+      );
     return { received: true };
   }
   @Post('webhooks/safe-haven')
@@ -405,11 +411,17 @@ export class FinanceWebhooksController {
       throw new UnauthorizedException('Invalid provider webhook');
     const data = object(payload.data),
       type = string(payload.eventType ?? payload.type);
-    return this.events.receive('safe-haven', type, string(data._id), {
-      sessionId: string(data.sessionId),
-      status: String(data.status ?? ''),
-      reversed: String(data.isReversed === true),
-    });
+    return this.events.receive(
+      'safe-haven',
+      type,
+      string(data._id),
+      {
+        sessionId: string(data.sessionId),
+        status: String(data.status ?? ''),
+        reversed: String(data.isReversed === true),
+      },
+      true,
+    );
   }
   @Post('jobs')
   @Public()

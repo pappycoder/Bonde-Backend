@@ -69,7 +69,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test scripts/env-vercel.test.mjs scripts/db-migration.test.mjs
+      - run: node --test scripts/env-vercel.test.mjs scripts/db-migration.test.mjs scripts/seed-queues.test.mjs
 
   lint:
     name: Lint
@@ -228,6 +228,8 @@ jobs:
           else
             vercel build --token="$VERCEL_TOKEN"
           fi
+      - name: Verify static root and serverless queue routing
+        run: node scripts/check-vercel-output.mjs
       - name: Apply only this environment's migrations after all checks and build
         run: pnpm db:migrate:deploy --environment "$BONDE_TARGET"
       - name: Stage deployment without promoting production domains
@@ -267,6 +269,8 @@ jobs:
           console.log('Assigned the checked staging deployment to its configured domain');
           JS
           fi
+      - name: Activate durable queue dispatch for this deployment
+        run: node scripts/seed-queues.mjs --environment "$BONDE_TARGET" --deployment "$BONDE_DEPLOYMENT_URL" --file "$BONDE_PREPARED_ENV_FILE"
       - name: Verify the development API is publicly reachable
         if: env.BONDE_TARGET == 'preview' && vars.STAGING_DOMAIN != ''
         env:
