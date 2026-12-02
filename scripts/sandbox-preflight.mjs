@@ -45,9 +45,15 @@ await check('Safe Haven sandbox treasury', async () => {
     (row) => row.accountNumber === settings.finance.treasuryAccountNumber,
   );
   if (!account) throw new PreflightBlocked('Configured treasury account not found');
-  if (Number(account.availableBalance ?? 0) <= 0)
-    throw new PreflightBlocked('Sandbox treasury has no available funds');
-  return { treasuryFound: true, treasuryHasBalance: Number(account.availableBalance ?? 0) > 0 };
+  const raw = account.accountBalance;
+  if (
+    !['number', 'string'].includes(typeof raw) ||
+    String(raw).trim() === '' ||
+    !Number.isFinite(Number(raw))
+  )
+    throw new PreflightBlocked('Sandbox treasury balance could not be verified');
+  if (Number(raw) <= 0) throw new PreflightBlocked('Sandbox treasury has no available funds');
+  return { treasuryFound: true, treasuryHasBalance: Number(raw) > 0 };
 });
 await check('Safe Haven sandbox VAS catalog', async () => {
   const services = await safe.call('/vas/services');
@@ -59,9 +65,24 @@ await check('Sudo sandbox settlement accounts', async () => {
   const accounts = await sudo.call('/accounts?page=0&limit=100');
   if (!Array.isArray(accounts) || !accounts.length)
     throw new PreflightBlocked('No Sudo sandbox settlement accounts exist');
+  if (!settings.finance.ngnSettlementId)
+    throw new PreflightBlocked('Missing configured Sudo NGN settlement account');
+  // Account-list balances can lag simulator funding. Use the dedicated balance endpoint.
+  const balance = await sudo.call(
+    `/accounts/${encodeURIComponent(settings.finance.ngnSettlementId)}/balance`,
+  );
+  const raw = balance.availableBalance;
+  if (
+    !['number', 'string'].includes(typeof raw) ||
+    String(raw).trim() === '' ||
+    !Number.isFinite(Number(raw))
+  )
+    throw new PreflightBlocked('Sudo settlement balance could not be verified');
+  if (Number(raw) <= 0) throw new PreflightBlocked('Sudo settlement has no available funds');
   return {
     accountCount: accounts.length,
     ngnAccountCount: accounts.filter((row) => row.currency === 'NGN').length,
+    configuredSettlementHasBalance: true,
   };
 });
 await check('Sudo sandbox funding gateway', async () => {
