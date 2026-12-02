@@ -74,3 +74,64 @@ test('passes the CI token to Vercel before the curl option separator', () => {
     else process.env.VERCEL_TOKEN = previous;
   }
 });
+
+function productionManifest() {
+  const m = manifest();
+  m.project.kind = 'web';
+  m.production = { ...m.preview, PUBLIC_URL: 'https://api.example.test' };
+  return m;
+}
+test('a full production seed refuses a superseded deployment before sending the machine credential', () => {
+  let calls = 0;
+  assert.throws(
+    () =>
+      seedQueueDeployment(
+        productionManifest(),
+        'production',
+        'https://old.vercel.app',
+        undefined,
+        (_command, args) => {
+          assert.equal(args[0], 'api');
+          calls++;
+          return {
+            status: 0,
+            stdout: JSON.stringify({
+              id: calls === 1 ? 'old' : 'current',
+              projectId: 'project',
+              readyState: 'READY',
+              target: 'production',
+            }),
+          };
+        },
+      ),
+    /currently published/,
+  );
+  assert.equal(calls, 2);
+});
+test('a full production seed activates only after verifying the canonical domain points to the same ready project deployment', () => {
+  let calls = 0;
+  const result = seedQueueDeployment(
+    productionManifest(),
+    'production',
+    'https://current.vercel.app',
+    undefined,
+    (_command, args) => {
+      calls++;
+      if (args[0] === 'api') {
+        if (calls === 2) assert.match(args[1], /api\.example\.test/);
+        return {
+          status: 0,
+          stdout: JSON.stringify({
+            id: 'current',
+            projectId: 'project',
+            readyState: 'READY',
+            target: 'production',
+          }),
+        };
+      }
+      assert.equal(calls, 3);
+      return { status: 0, stdout: '{"scheduled":true}\nHTTP_STATUS:200\n' };
+    },
+  );
+  assert.deepEqual(result, { scheduled: true });
+});
