@@ -16,6 +16,7 @@ import {
   assertPushTargets,
   pushPayload,
   pushBatch,
+  listEnvironmentMetadata,
 } from './env-vercel.mjs';
 const base = () => ({
   version: 1,
@@ -42,7 +43,7 @@ test('shared records require every affected target and identical intended values
   manifest.preview.OPENAI_API_KEY = 'different-preview-value';
   assert.throws(() => assertPushTargets(manifest, ['preview', 'production'], record), /Split/);
 });
-test('batch payload groups equal values but isolates environment-specific values', () => {
+test('batch payload keeps equal values in independent environment records', () => {
   const m = base();
   m.preview.PUBLIC_URL = 'https://preview.example.com';
   m.production.PUBLIC_URL = 'https://production.example.com';
@@ -53,9 +54,10 @@ test('batch payload groups equal values but isolates environment-specific values
       key: 'OPENAI_API_KEY',
       value: 'shared-secret',
       type: 'sensitive',
-      target: ['preview', 'production'],
+      target: ['preview'],
     },
   );
+  assert.equal(payload.filter((p) => p.key === 'OPENAI_API_KEY').length, 2);
   assert.deepEqual(
     payload.filter((p) => p.key === 'PUBLIC_URL').map((p) => p.target),
     [['preview'], ['production']],
@@ -361,4 +363,43 @@ test('environment exports preserve JSON, multiline secrets, quotes, comments and
   for (const value of values)
     assert.equal(parseEnv('VALUE=' + formatEnvValue(value) + '\n').VALUE, value);
   assert.throws(() => formatEnvValue('null\0byte'), /cannot be represented/);
+});
+
+test('CI reads metadata directly without decrypting or retaining values', async () => {
+  const m = { ...base(), project: { id: 'project', orgId: 'team', kind: 'web' } };
+  const rows = await listEnvironmentMetadata(m, 'test-token', async (url, options) => {
+    assert.equal(new URL(url).searchParams.get('decrypt'), 'false');
+    assert.equal(options.method, 'GET');
+    assert.equal(options.redirect, 'error');
+    return {
+      ok: true,
+      json: async () => ({ envs: [{ key: 'KEY', target: ['preview'], value: 'secret' }] }),
+    };
+  });
+  assert.deepEqual(rows, [{ key: 'KEY', target: ['preview'] }]);
+  for (const status of [401, 403, 404, 429, 500]) {
+    await assert.rejects(
+      listEnvironmentMetadata(m, 'secret', async () => ({
+        ok: false,
+        status,
+        json: async () => {
+          throw new Error('secret');
+        },
+      })),
+      (error) => error.message.includes(`HTTP ${status}`) && !error.message.includes('secret'),
+    );
+  }
+  await assert.rejects(
+    listEnvironmentMetadata(m, 'secret', async () => ({
+      ok: true,
+      json: async () => ({ envs: [{ key: 'KEY', target: 'preview', value: 'secret' }] }),
+    })),
+    /invalid metadata/,
+  );
+  await assert.rejects(
+    listEnvironmentMetadata(m, 'secret', async () => {
+      throw new Error('secret');
+    }),
+    (error) => /network failure/.test(error.message) && !error.message.includes('secret'),
+  );
 });

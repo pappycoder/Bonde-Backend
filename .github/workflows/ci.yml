@@ -297,13 +297,14 @@ jobs:
           fi
       - name: Activate durable queue dispatch for this deployment
         run: node scripts/seed-queues.mjs --environment "$BONDE_TARGET" --deployment "$BONDE_DEPLOYMENT_URL" --file "$BONDE_PREPARED_ENV_FILE"
-      - name: Verify the development API is publicly reachable
+      - name: Verify the protected development API alias
         if: env.BONDE_TARGET == 'preview' && vars.STAGING_DOMAIN != ''
         env:
           STAGING_DOMAIN: ${{ vars.STAGING_DOMAIN }}
         run: |
+          vercel curl /api/health --deployment "https://$STAGING_DOMAIN" -- --fail --silent --show-error > alias-health.json
           node --input-type=module <<'JS'
-          const response = await fetch(`https://${process.env.STAGING_DOMAIN}/api/health`, { signal: AbortSignal.timeout(30000) });
-          if (!response.ok || (await response.json()).status !== 'ok') throw new Error('Public development API health check failed');
-          console.log('Public development API database and Redis health passed');
+          import { readFileSync } from 'node:fs';
+          if (JSON.parse(readFileSync('alias-health.json', 'utf8')).status !== 'ok') throw new Error('Protected development API health check failed');
+          console.log('Protected development API database and Redis health passed');
           JS
