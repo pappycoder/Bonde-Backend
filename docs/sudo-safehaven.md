@@ -429,3 +429,18 @@ fee/treasury verification disabled until provider readiness is established.
 The development worker was enabled as a local user service; its uptime remains
 dependent on this workstation. Provider callback delivery and actual provider
 card/service transactions remain unvalidated pending provider setup.
+
+### Bank onboarding without an SMS provider
+
+Banking requires an authenticated, email-verified owner and a contact phone in
+international format. Separate Bonde SMS verification is optional and does not
+block Safe Haven onboarding. The API binds each BVN/NIN challenge to that owner,
+identifier and current contact details, validates the OTP through Safe Haven, and
+only then requests the reserved subaccount. Raw identifiers and OTPs are not stored.
+A completed bank identity does not mark `phoneVerified` true.
+
+The mobile flow verifies the bank account before requesting the Sudo cardholder.
+Sudo setup requires a confirmed bank account and the matching provider-verified
+identity. If provisioning is uncertain, refresh/reconcile the existing account;
+never repeat the creation POST. A bank account remains visible if card setup fails.
+`TERMII_API_KEY` is optional; an unconfigured separate SMS flow fails closed.

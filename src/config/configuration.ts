@@ -205,7 +205,7 @@ export default (): AppConfig => ({
     assetBaseUrl: process.env.MAIL_ASSET_BASE_URL,
   },
   termii: {
-    apiKey: process.env.TERMII_API_KEY!,
+    apiKey: process.env.TERMII_API_KEY ?? '',
     senderId: process.env.TERMII_SENDER_ID ?? 'Bonde',
   },
   encryption: {
