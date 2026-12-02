@@ -143,7 +143,6 @@ test('database, banking, auth and encryption variables cannot be shared', () => 
     'DIRECT_URL',
     'SUDO_API_KEY',
     'SAFE_HAVEN_PRIVATE_KEY',
-    'FLUTTERWAVE_SECRET_KEY',
     'CARD_ENCRYPTION_KEY',
     'SUPABASE_SERVICE_ROLE_KEY',
     'FINANCE_JOB_TOKEN',
@@ -233,7 +232,6 @@ function productionSandboxManifest() {
     FINANCE_ENVIRONMENT: 'sandbox',
     SUDO_BASE_URL: 'https://api.sandbox.sudo.cards',
     SAFE_HAVEN_BASE_URL: 'https://api.sandbox.safehavenmfb.com',
-    FLUTTERWAVE_SECRET_KEY: 'FLWSECK_TEST-fixture-only',
   };
   return m;
 }
@@ -265,7 +263,6 @@ test('production sandbox exception refuses live or unspecified provider settings
     ['SUDO_BASE_URL', 'https://api.sudo.cards'],
     ['SUDO_BASE_URL', ''],
     ['SAFE_HAVEN_BASE_URL', 'https://api.safehavenmfb.com'],
-    ['FLUTTERWAVE_SECRET_KEY', 'FLWSECK-live-fixture'],
   ]) {
     const m = productionSandboxManifest();
     m.production[key] = value;

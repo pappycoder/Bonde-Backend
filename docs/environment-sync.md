@@ -147,7 +147,7 @@ requires all quality checks, a matching runtime/migration database, a target
 build, migrations and smoke checks before publication.
 
 This flag requires `FINANCE_ENVIRONMENT=sandbox`, explicit Sudo and Safe Haven
-sandbox base URLs, and a Flutterwave test secret when configured. Live or
+sandbox base URLs. Live or
 unspecified provider settings are rejected. The flag cannot be shared and the
 committed template leaves it empty. `prepare` emits a development notice in CI.
 

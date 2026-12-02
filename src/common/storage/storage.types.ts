@@ -41,7 +41,7 @@ export const STORAGE_BUCKETS: Record<StorageBucketName, StorageBucketDefinition>
     name: 'bonde-chat-files',
     public: false,
     maxBytes: 15 * 1024 * 1024,
-    allowedContentTypes: ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'],
+    allowedContentTypes: ['image/jpeg', 'image/png', 'image/webp', 'application/pdf', 'audio/mp4'],
     minExpiresIn: 60,
     maxExpiresIn: 3600,
     defaultExpiresIn: 600,

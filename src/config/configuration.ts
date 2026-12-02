@@ -16,6 +16,7 @@ export interface AppConfig {
     pricingApproved: boolean;
     openaiKey: string;
     model: string;
+    transcriptionModel: string;
     braveEnabled: boolean;
     braveKey: string;
     merchantHosts: string[];
@@ -110,6 +111,7 @@ export default (): AppConfig => ({
     pricingApproved: process.env.AI_PRICING_APPROVED === 'true',
     openaiKey: process.env.OPENAI_API_KEY ?? '',
     model: process.env.OPENAI_SHOPPING_MODEL || 'gpt-6-luna',
+    transcriptionModel: process.env.OPENAI_TRANSCRIPTION_MODEL || 'gpt-transcribe',
     braveEnabled:
       !!process.env.BRAVE_SEARCH_API_KEY?.trim() && !!process.env.SHOPPING_MERCHANT_HOSTS?.trim(),
     braveKey: process.env.BRAVE_SEARCH_API_KEY ?? '',

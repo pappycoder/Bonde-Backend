@@ -16,16 +16,20 @@ import { ChatsController } from './chats.controller.js';
 import { ChatsService } from './chats.service.js';
 import { SubscriptionReminders } from './subscription-reminders.service.js';
 import { SubscriptionRemindersController } from './subscription-reminders.controller.js';
+import { ChatMedia } from './chat-media.service.js';
+import { ChatMediaController } from './chat-media.controller.js';
 
 @Module({
   imports: [AuditLogModule, ProfilesModule, AiCreditsModule, BillingModule],
   controllers: [
+    ChatMediaController,
     ChatsController,
     ChatTurnsController,
     ShoppingJobsController,
     SubscriptionRemindersController,
   ],
   providers: [
+    ChatMedia,
     SubscriptionReminders,
     ChatWorker,
     ShoppingAgent,

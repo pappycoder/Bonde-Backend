@@ -1,4 +1,5 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { ChatMedia } from './chat-media.service.js';
 import { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { parsePaging, toPageResult } from '../../common/paging/paging.js';
@@ -33,6 +34,7 @@ export class ChatsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly turns: ChatTurnsService,
+    @Optional() private readonly media?: ChatMedia,
   ) {}
 
   async list(userId: string, options: PagedOptions = {}) {
@@ -77,6 +79,7 @@ export class ChatsService {
 
   async remove(userId: string, chatId: string) {
     await this.get(userId, chatId);
+    if (this.media) return this.media.removeChat(userId, chatId);
     await this.prisma.chat.delete({ where: { id: chatId } });
     return { deleted: true as const, id: chatId };
   }
@@ -96,6 +99,7 @@ export class ChatsService {
       this.prisma.message.findMany({
         where,
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        include: { files: { select: { id: true, name: true, contentType: true, size: true } } },
         skip,
         take,
       }),

@@ -70,6 +70,12 @@ export class QueueDispatcher {
         if (!this.config.get('shopping').aiEnabled) return;
         await get(ChatTurnsService).reap();
         await get(ChatWorker).run();
+        const orphan = await this.prisma.chatFile.findFirst({
+          where: { messageId: null },
+          orderBy: { createdAt: 'asc' },
+          select: { createdAt: true },
+        });
+        if (orphan) dates.push(new Date(orphan.createdAt.getTime() + 24 * 3600000));
         if (
           await this.prisma.aiChatTurn.findFirst({
             where: { status: { in: ['RESERVED', 'RUNNING'] } },
@@ -126,6 +132,8 @@ export class QueueDispatcher {
           select: { cardPlanExpiresAt: true },
         });
         if (next?.cardPlanExpiresAt) dates.push(next.cardPlanExpiresAt);
+        const creditAt = await get(BillingService).nextAnnualCreditAt?.();
+        if (creditAt) dates.push(creditAt);
         break;
       }
       case 'monitoring': {

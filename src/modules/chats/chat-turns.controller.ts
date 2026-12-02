@@ -7,7 +7,17 @@ import {
   ApiOkResponse,
   ApiAcceptedResponse,
 } from '@nestjs/swagger';
-import { IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import {
+  ArrayMaxSize,
+  ArrayUnique,
+  IsArray,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Matches,
+  MaxLength,
+  MinLength,
+} from 'class-validator';
 import { ApiErrorResponse } from '../../common/errors/api-error-response.decorator.js';
 import { StrictThrottle } from '../../common/throttling/strict-throttle.decorator.js';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
@@ -26,6 +36,12 @@ export class ChatTurnViewDto {
   @ApiProperty({ type: () => MessageDto, nullable: true }) reply!: MessageDto | null;
 }
 export class SubmitTurnDto {
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(3)
+  @ArrayUnique()
+  @IsUUID('4', { each: true })
+  fileIds?: string[];
   @IsString() @MinLength(1) @MaxLength(4000) content!: string;
   @ApiProperty({ minLength: 16, maxLength: 100 })
   @Matches(/^[a-zA-Z0-9_-]{16,100}$/)
@@ -56,6 +72,7 @@ export class ChatTurnsController {
       chatId,
       dto.content,
       dto.requestKey,
+      dto.fileIds,
     );
     if (turn.status !== 'COMPLETED' && turn.status !== 'RUNNING')
       void this.replies.respond(user.userId, chatId, message.id).catch(() => undefined);
