@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 
 export const sections = ['shared', 'preview', 'production'];
 const isolated =
-  /^(ALLOW_PRODUCTION_SANDBOX|DATABASE_URL|DIRECT_URL|SUPABASE_.*|REDIS_URL|AUTH_TOKEN_SECRET|CARD_ENCRYPTION_KEY|MFA_ENCRYPTION_KEY|KYC_HASH_SECRET|FINANCE_.*|SUDO_.*|SAFE_HAVEN_.*|FLUTTERWAVE_.*|FIREBASE_.*|NEXT_PUBLIC_.*API_URL|API_URL|SOCKET_URL|APP_ENV|PUBLIC_URL|ADMIN_APP_URL|CORS_ORIGINS)$/;
+  /^(BONDE_JOB_MODE|BONDE_QUEUE_REGION|ALLOW_PRODUCTION_SANDBOX|DATABASE_URL|DIRECT_URL|SUPABASE_.*|REDIS_URL|AUTH_TOKEN_SECRET|CARD_ENCRYPTION_KEY|MFA_ENCRYPTION_KEY|KYC_HASH_SECRET|FINANCE_.*|SUDO_.*|SAFE_HAVEN_.*|FLUTTERWAVE_.*|FIREBASE_.*|NEXT_PUBLIC_.*API_URL|API_URL|SOCKET_URL|APP_ENV|PUBLIC_URL|ADMIN_APP_URL|CORS_ORIGINS)$/;
 const reserved = /^(BONDE_TARGET$|VERCEL(?:_|$)|GITHUB_|NX_|TURBO_|CI$|PATH$|HOME$|NODE_OPTIONS$)/;
 const mobileKeys = new Set(['API_URL', 'SUPABASE_URL', 'SOCKET_URL', 'APP_ENV']);
 const forbiddenPublic =
@@ -196,6 +196,64 @@ export function pushPlan(manifest, targets) {
       .map((key) => ({ target, key })),
   );
 }
+export function assertPushTargets(manifest, targets, existing) {
+  for (const row of pushPlan(manifest, targets)) {
+    for (const entry of existing) {
+      if (entry.key !== row.key || !entry.target?.includes(row.target) || entry.target.length < 2)
+        continue;
+      // A shared record can be updated only when every affected environment
+      // was requested and every requested value is identical.
+      if (
+        !entry.target.every(
+          (target) =>
+            targets.includes(target) &&
+            effective(manifest, target)[row.key] === effective(manifest, row.target)[row.key],
+        )
+      )
+        throw new Error(
+          `Split the existing multi-environment Vercel record before syncing: ${row.key}`,
+        );
+    }
+  }
+}
+export function pushPayload(manifest, targets) {
+  const payload = [];
+  for (const { target, key } of pushPlan(manifest, targets)) {
+    const value = effective(manifest, target)[key];
+    const same = payload.find((entry) => entry.key === key && entry.value === value);
+    if (same) same.target.push(target);
+    else
+      payload.push({
+        key,
+        value,
+        target: [target],
+        type: key.startsWith('NEXT_PUBLIC_') || key.startsWith('PUBLIC_') ? 'plain' : 'sensitive',
+      });
+  }
+  return payload;
+}
+export async function pushBatch(manifest, targets, token, request = fetch) {
+  if (!token) throw new Error('Vercel authentication is required');
+  const payload = pushPayload(manifest, targets);
+  if (!payload.length) return;
+  let response;
+  try {
+    response = await request(
+      `https://api.vercel.com/v10/projects/${encodeURIComponent(manifest.project.id)}/env?upsert=true&teamId=${encodeURIComponent(manifest.project.orgId)}`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        redirect: 'error',
+        signal: AbortSignal.timeout(120000),
+      },
+    );
+    const result = await response.json();
+    if (!response.ok || result.error || result.failed?.length) throw new Error();
+  } catch {
+    throw new Error('Vercel batch environment update failed or was partial; no values logged');
+  }
+}
 export async function main(argv = process.argv.slice(2)) {
   const [command = 'plan', ...args] = argv;
   const option = (key, fallback) => {
@@ -293,38 +351,33 @@ export async function main(argv = process.argv.slice(2)) {
     }
     // A pre-existing multi-environment record must not be overwritten through
     // a single-target request, which could rotate another environment too.
-    const existing =
-      JSON.parse(cli(['vercel', 'env', 'ls', '--format', 'json', ...scope])).envs ?? [];
-    for (const row of plan)
-      if (
-        existing.some(
-          (entry) =>
-            entry.key === row.key && entry.target?.includes(row.target) && entry.target.length > 1,
-        )
-      )
-        throw new Error(
-          `Split the existing multi-environment Vercel record before syncing: ${row.key}`,
+    const existing = JSON.parse(cli(['vercel', 'env', 'ls', '--json', ...scope])).envs ?? [];
+    assertPushTargets(manifest, targets, existing);
+    // CI tokens support one batch request. Interactive OAuth logins continue
+    // through the CLI, which owns token refresh and credential storage.
+    if (process.env.VERCEL_TOKEN) {
+      await pushBatch(manifest, targets, process.env.VERCEL_TOKEN);
+      for (const { target: t, key } of plan) console.log(`Synced ${t}: ${key}`);
+    } else {
+      for (const { target: t, key } of plan) {
+        cli(
+          [
+            'vercel',
+            'env',
+            'add',
+            key,
+            '--environment',
+            t,
+            '--force',
+            '--yes',
+            '--type',
+            key.startsWith('NEXT_PUBLIC_') || key.startsWith('PUBLIC_') ? 'config' : 'secret',
+            ...scope,
+          ],
+          { input: effective(manifest, t)[key] },
         );
-    for (const { target: t, key } of plan) {
-      const value = effective(manifest, t)[key];
-      const isPublic = key.startsWith('NEXT_PUBLIC_') || key.startsWith('PUBLIC_');
-      cli(
-        [
-          'vercel',
-          'env',
-          'add',
-          key,
-          '--environment',
-          t,
-          '--force',
-          '--yes',
-          '--type',
-          isPublic ? 'config' : 'secret',
-          ...scope,
-        ],
-        { input: value },
-      );
-      console.log(`Synced ${t}: ${key}`);
+        console.log(`Synced ${t}: ${key}`);
+      }
     }
     return;
   }

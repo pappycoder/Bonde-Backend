@@ -56,7 +56,7 @@ await check('Safe Haven sandbox VAS catalog', async () => {
   return { serviceCount: services.length };
 });
 await check('Sudo sandbox settlement accounts', async () => {
-  const accounts = await sudo.call('/accounts?page=1&limit=100');
+  const accounts = await sudo.call('/accounts?page=0&limit=100');
   if (!Array.isArray(accounts) || !accounts.length)
     throw new PreflightBlocked('No Sudo sandbox settlement accounts exist');
   return {

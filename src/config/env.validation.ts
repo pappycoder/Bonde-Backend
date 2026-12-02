@@ -8,6 +8,10 @@ import { parseCardProgrammes } from '../modules/finance/card-programmes.js';
  * malformed, so misconfiguration never silently reaches a request handler.
  */
 export const envValidationSchema = Joi.object({
+  BONDE_JOB_MODE: Joi.string().valid('polling', 'queue').default('polling'),
+  BONDE_QUEUE_REGION: Joi.string()
+    .pattern(/^[a-z]{3}[0-9]$/)
+    .default('iad1'),
   AI_USAGE_MONITORING_ENABLED: Joi.boolean().default(false),
   AI_SHOPPING_ENABLED: Joi.boolean().default(false),
   AI_PRICING_APPROVED: Joi.boolean().default(false),

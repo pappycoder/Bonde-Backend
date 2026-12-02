@@ -18,6 +18,22 @@ export class FinanceCapabilities {
     if (!this.view().currencies[currency].enabled)
       throw new ServiceUnavailableException(`${currency} cards are not available yet`);
   }
+  /** Bank lookups do not require a configured card issuer or card programme. */
+  assertBanking() {
+    this.assertEnabled();
+    const c = this.config.get('finance');
+    const expectedBase =
+      c.environment === 'production'
+        ? 'https://api.safehavenmfb.com'
+        : 'https://api.sandbox.safehavenmfb.com';
+    if (
+      c.safeHavenBaseUrl !== expectedBase ||
+      !c.safeHavenClientId ||
+      !c.safeHavenIssuer ||
+      !c.safeHavenPrivateKey
+    )
+      throw new ServiceUnavailableException('Bank account lookup is not configured');
+  }
   view() {
     const c = this.config.get('finance');
     const environmentValid =

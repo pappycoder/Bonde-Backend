@@ -1,5 +1,6 @@
 import { parseCardProgrammes } from '../modules/finance/card-programmes.js';
 import type { FinanceConfig } from '../modules/finance/finance.config.js';
+import { queueGeneration, type QueueGeneration } from '../common/jobs/queue-generation.js';
 /**
  * Typed view over validated environment configuration.
  *
@@ -8,6 +9,7 @@ import type { FinanceConfig } from '../modules/finance/finance.config.js';
  * feature modules never touch raw `process.env` directly.
  */
 export interface AppConfig {
+  jobs: { mode: 'polling' | 'queue'; region: string; generation?: QueueGeneration };
   aiMonitoring: { enabled: boolean };
   shopping: {
     aiEnabled: boolean;
@@ -97,6 +99,11 @@ export interface AppConfig {
 }
 
 export default (): AppConfig => ({
+  jobs: {
+    mode: process.env.BONDE_JOB_MODE === 'queue' ? 'queue' : 'polling',
+    region: process.env.BONDE_QUEUE_REGION || 'iad1',
+    generation: queueGeneration(process.env),
+  },
   aiMonitoring: { enabled: process.env.AI_USAGE_MONITORING_ENABLED === 'true' },
   shopping: {
     aiEnabled: process.env.AI_SHOPPING_ENABLED === 'true',

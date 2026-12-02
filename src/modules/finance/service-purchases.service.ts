@@ -583,7 +583,7 @@ export class ServicePurchases implements OnModuleInit, OnModuleDestroy {
       });
     });
   }
-  private async sendReminders() {
+  async sendReminders() {
     const due = await this.prisma.serviceReminder.findMany({
       where: { status: 'SCHEDULED', dueAt: { lte: new Date() } },
       include: { order: { include: { quote: true } } },
