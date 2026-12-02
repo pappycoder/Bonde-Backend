@@ -156,3 +156,11 @@ production database/Auth and production provider settings, sync GitHub secrets,
 and rerun main deployment. With the flag disabled, strict production isolation
 checks apply again. Empty Vercel values are retained, so use explicit `false`
 to disable a previously enabled flag.
+
+CI environment sync reads encrypted-variable metadata directly from the Vercel REST API
+with the selected team and project, without depending on a workstation CLI login.
+Failures report the HTTP status and an access/configuration hint without provider bodies
+or values. Even identical values are written as separate Preview and Production records,
+so a later branch deployment cannot modify the other target. Existing shared records
+still require an explicit split before a single-target sync. Staging alias smoke checks
+use authenticated Vercel requests and retain deployment protection.

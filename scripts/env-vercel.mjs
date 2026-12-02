@@ -218,39 +218,85 @@ export function pushPayload(manifest, targets) {
   const payload = [];
   for (const { target, key } of pushPlan(manifest, targets)) {
     const value = effective(manifest, target)[key];
-    const same = payload.find((entry) => entry.key === key && entry.value === value);
-    if (same) same.target.push(target);
-    else
-      payload.push({
-        key,
-        value,
-        target: [target],
-        type: key.startsWith('NEXT_PUBLIC_') || key.startsWith('PUBLIC_') ? 'plain' : 'sensitive',
-      });
+    payload.push({
+      key,
+      value,
+      target: [target],
+      type: key.startsWith('NEXT_PUBLIC_') || key.startsWith('PUBLIC_') ? 'plain' : 'sensitive',
+    });
   }
   return payload;
 }
-export async function pushBatch(manifest, targets, token, request = fetch) {
+async function vercelRequest(manifest, token, operation, options, request) {
   if (!token) throw new Error('Vercel authentication is required');
-  const payload = pushPayload(manifest, targets);
-  if (!payload.length) return;
   let response;
   try {
     response = await request(
-      `https://api.vercel.com/v10/projects/${encodeURIComponent(manifest.project.id)}/env?upsert=true&teamId=${encodeURIComponent(manifest.project.orgId)}`,
+      `https://api.vercel.com/v10/projects/${encodeURIComponent(manifest.project.id)}/env?teamId=${encodeURIComponent(manifest.project.orgId)}&${options.method === 'POST' ? 'upsert=true' : 'decrypt=false'}`,
       {
-        method: 'POST',
+        ...options,
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
         redirect: 'error',
         signal: AbortSignal.timeout(120000),
       },
     );
-    const result = await response.json();
-    if (!response.ok || result.error || result.failed?.length) throw new Error();
   } catch {
-    throw new Error('Vercel batch environment update failed or was partial; no values logged');
+    throw new Error(`Vercel ${operation} network failure; no values logged`);
   }
+  if (!response.ok) {
+    const advice =
+      response.status === 401
+        ? 'check the GitHub environment VERCEL_TOKEN'
+        : response.status === 403 || response.status === 404
+          ? 'check CI token team access and project IDs'
+          : 'retry or check Vercel service availability';
+    throw new Error(
+      `Vercel ${operation} failed: HTTP ${response.status}; ${advice}; no values logged`,
+    );
+  }
+  try {
+    return await response.json();
+  } catch {
+    throw new Error(`Vercel ${operation} returned invalid JSON; no values logged`);
+  }
+}
+export async function listEnvironmentMetadata(manifest, token, request = fetch) {
+  const result = await vercelRequest(
+    manifest,
+    token,
+    'environment listing',
+    { method: 'GET' },
+    request,
+  );
+  if (
+    !Array.isArray(result.envs) ||
+    result.envs.some(
+      (entry) =>
+        typeof entry.key !== 'string' ||
+        !Array.isArray(entry.target) ||
+        entry.target.some((target) => typeof target !== 'string'),
+    )
+  ) {
+    throw new Error('Vercel environment listing returned invalid metadata; no values logged');
+  }
+  // Discard even encrypted values: only names and targets are needed for isolation.
+  return result.envs.map(({ key, target }) => ({ key, target }));
+}
+export async function pushBatch(manifest, targets, token, request = fetch) {
+  const payload = pushPayload(manifest, targets);
+  if (!payload.length) return;
+  const result = await vercelRequest(
+    manifest,
+    token,
+    'batch environment update',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    request,
+  );
+  if (result.error || result.failed?.length)
+    throw new Error('Vercel batch environment update failed or was partial; no values logged');
 }
 export async function main(argv = process.argv.slice(2)) {
   const [command = 'plan', ...args] = argv;
@@ -349,7 +395,9 @@ export async function main(argv = process.argv.slice(2)) {
     }
     // A pre-existing multi-environment record must not be overwritten through
     // a single-target request, which could rotate another environment too.
-    const existing = JSON.parse(cli(['vercel', 'env', 'ls', '--json', ...scope])).envs ?? [];
+    const existing = process.env.VERCEL_TOKEN
+      ? await listEnvironmentMetadata(manifest, process.env.VERCEL_TOKEN)
+      : (JSON.parse(cli(['vercel', 'env', 'ls', '--json', ...scope])).envs ?? []);
     assertPushTargets(manifest, targets, existing);
     // CI tokens support one batch request. Interactive OAuth logins continue
     // through the CLI, which owns token refresh and credential storage.
