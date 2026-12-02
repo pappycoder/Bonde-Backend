@@ -17,7 +17,7 @@ describe('settlement liquidity coverage', () => {
         ]),
       } as never,
       {
-        call: vi.fn(async () => [{ accountNumber: 'treasury', availableBalance: 123.45 }]),
+        call: vi.fn(async () => [{ accountNumber: 'treasury', accountBalance: 100000 }]),
       } as never,
       sudo as never,
       {
@@ -40,7 +40,24 @@ describe('settlement liquidity coverage', () => {
     ]);
     expect(result.snapshots.find((s) => s.accountId === 'unavailable')?.available).toBeNull();
     expect(result.snapshots.find((s) => s.accountId === 'historical')?.available).toBe('123.45');
+    expect(result.snapshots.find((s) => s.provider === 'safe-haven')?.available).toBe('100000.00');
     expect(result.overlapPossible).toBe(true);
     expect(result).not.toHaveProperty('total');
   });
+});
+
+describe('Safe Haven treasury balance evidence', () => {
+  it.each([undefined, null, '', 'not-a-balance', 'Infinity'])(
+    'keeps malformed accountBalance %j unavailable',
+    async (accountBalance) => {
+      const service = new FinanceReconciliation(
+        { $queryRaw: vi.fn(async () => []) } as never,
+        { call: vi.fn(async () => [{ accountNumber: 'treasury', accountBalance }]) } as never,
+        {} as never,
+        { get: () => ({ treasuryAccountNumber: 'treasury' }) } as never,
+      );
+      const result = await service.liquidity();
+      expect(result.snapshots.find((s) => s.provider === 'safe-haven')?.available).toBeNull();
+    },
+  );
 });

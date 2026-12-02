@@ -37,6 +37,14 @@ describe('TermiiOtpSender', () => {
     vi.unstubAllGlobals();
   });
 
+  it('requires no SMS account at boot and fails closed without contacting Termii when unconfigured', async () => {
+    const unconfigured = new TermiiOtpSender({
+      get: () => ({ apiKey: '', senderId: 'Bonde' }),
+    } as never);
+    await expect(unconfigured.send(request)).rejects.toThrow('SMS verification is not configured');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('accepts a 200 response whose body marks the send as ok', async () => {
     fetchMock.mockResolvedValueOnce(
       responseLike(200, { code: 'ok', message_id: '9154112', message: 'Successfully Sent' }),

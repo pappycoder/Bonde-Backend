@@ -26,6 +26,7 @@ export class TermiiOtpSender implements OtpSender {
   }
 
   async send(request: OtpSendRequest): Promise<void> {
+    if (!this.apiKey) throw new OtpSendError('SMS verification is not configured');
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), SEND_TIMEOUT_MS);
     try {

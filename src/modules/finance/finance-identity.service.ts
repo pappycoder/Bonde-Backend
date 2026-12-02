@@ -33,13 +33,20 @@ export class FinanceIdentityService {
   private async profile(userId: string) {
     this.capabilities.assertCurrency('NGN');
     const p = await this.prisma.profile.findUniqueOrThrow({ where: { id: userId } });
-    if (!p.emailVerified || !p.phoneVerified || !p.phone)
-      throw new BadRequestException('Verify your email and phone first');
+    if (!p.emailVerified) throw new BadRequestException('Verify your email first');
+    if (!p.phone || !/^\+[1-9]\d{7,14}$/.test(p.phone))
+      throw new BadRequestException(
+        'Add your phone number in international format before banking verification',
+      );
     return p;
   }
   async initiate(userId: string, dto: FinanceBankIdentityDto) {
-    await this.profile(userId);
-    const existing = await this.prisma.financeCustomer.findUnique({ where: { userId } });
+    const profile = await this.profile(userId);
+    const existing = await this.prisma.financeCustomer.upsert({
+      where: { userId },
+      create: { userId },
+      update: {},
+    });
     if (existing?.bankStatus === 'READY' || existing?.bankStatus === 'PROCESSING')
       throw new ConflictException('Bank setup is already complete or processing');
     const data = object(
@@ -51,63 +58,91 @@ export class FinanceIdentityService {
       }),
     );
     const identityId = string(data._id);
-    await this.prisma.financeCustomer.upsert({
-      where: { userId },
-      create: {
-        userId,
-        identityRef: identityId,
-        identityHash: this.digest(dto.identityType, dto.identityNumber),
-      },
-      update: {
-        identityRef: identityId,
-        identityHash: this.digest(dto.identityType, dto.identityNumber),
-      },
+    const saved = await this.prisma.financeCustomer.updateMany({
+      where: { userId, bankStatus: 'PENDING', identityRef: existing.identityRef },
+      data: { identityRef: identityId, identityHash: this.bankChallenge(dto, profile) },
     });
+    if (!saved.count)
+      throw new ConflictException('Bank verification changed. Refresh before retrying.');
     return { identityId };
+  }
+  private bankChallenge(
+    dto: FinanceBankIdentityDto,
+    profile: { email: string; phone: string | null },
+  ) {
+    return this.digest(
+      'bank-v2',
+      JSON.stringify([dto.identityType, dto.identityNumber, profile.email, profile.phone]),
+    );
+  }
+  private identityProof(
+    kyc: {
+      provider: string;
+      status: string;
+      bvnHash: string | null;
+      ninHash: string | null;
+      providerRef: unknown;
+    } | null,
+    identityId: string | null,
+    dto: FinanceBankIdentityDto,
+  ) {
+    const ref = kyc?.providerRef as { bankIdentityId?: unknown; bankIdentityType?: unknown } | null;
+    const verifiedType =
+      ref?.bankIdentityType ??
+      (kyc?.bvnHash && !kyc.ninHash ? 'BVN' : kyc?.ninHash && !kyc.bvnHash ? 'NIN' : null);
+    return (
+      !!kyc &&
+      kyc.provider === 'safe-haven' &&
+      kyc.status === 'VERIFIED' &&
+      ref?.bankIdentityId === identityId &&
+      verifiedType === dto.identityType &&
+      (dto.identityType === 'BVN' ? kyc.bvnHash : kyc.ninHash) ===
+        this.digest(dto.identityType, dto.identityNumber)
+    );
   }
   async completeBank(userId: string, dto: FinanceBankCompleteDto) {
     const profile = await this.profile(userId);
     const customer = await this.prisma.financeCustomer.findUnique({ where: { userId } });
+    if (customer?.bankAccountId && customer.bankStatus === 'READY') return { completed: true };
     if (
       !customer ||
       customer.identityRef !== dto.identityId ||
-      customer.identityHash !== this.digest(dto.identityType, dto.identityNumber)
+      customer.identityHash !== this.bankChallenge(dto, profile)
     )
-      throw new BadRequestException('Restart identity verification');
-    if (customer.bankAccountId) return { completed: true };
+      throw new BadRequestException(
+        'Restart identity verification with your current contact details',
+      );
     const claim = await this.prisma.financeCustomer.updateMany({
-      where: { userId, bankStatus: 'PENDING' },
+      where: {
+        userId,
+        bankStatus: 'PENDING',
+        identityRef: dto.identityId,
+        identityHash: customer.identityHash,
+      },
       data: { bankStatus: 'PROCESSING' },
     });
     if (!claim.count)
       throw new ConflictException(
-        'Bank setup is already processing; support can reconcile an uncertain result',
+        'Bank setup is already processing; refresh its status before retrying',
       );
+    let provisioning = false;
     try {
-      const bank = object(
-        await this.safe.call('/accounts/v2/subaccount', 'POST', {
-          phoneNumber: profile.phone,
-          emailAddress: profile.email,
-          externalReference: `bonde:${userId}`,
-          identityType: dto.identityType,
-          identityNumber: dto.identityNumber,
+      const previous = await this.prisma.kycVerification.findUnique({ where: { userId } });
+      if (!this.identityProof(previous, dto.identityId, dto)) {
+        // Only the authenticated provider may accept the OTP. Never mark the
+        // profile phone verified: this challenge proves the bank identity.
+        await this.safe.call('/identity/v2/validate', 'POST', {
           identityId: dto.identityId,
+          type: dto.identityType,
           otp: dto.otp,
-          autoSweep: false,
-        }),
-      );
-      await this.prisma.$transaction(async (tx) => {
-        await tx.financeCustomer.update({
-          where: { userId },
-          data: {
-            bankAccountId: string(bank._id),
-            bankAccountNumber: string(bank.accountNumber),
-            bankAccountName: string(bank.accountName),
-            bankCode: this.config.get('finance').safeHavenBankCode,
-            bankStatus: 'READY',
-            status: customer.sudoId ? 'READY' : 'PENDING',
-          },
         });
+      }
+      await this.prisma.$transaction(async (tx) => {
+        const current = await tx.profile.findUniqueOrThrow({ where: { id: userId } });
+        if (!current.emailVerified || this.bankChallenge(dto, current) !== customer.identityHash)
+          throw new BadRequestException(
+            'Your contact details changed. Restart identity verification.',
+          );
         const identity =
           dto.identityType === 'BVN'
             ? {
@@ -118,6 +153,8 @@ export class FinanceIdentityService {
                 ninHash: this.digest(dto.identityType, dto.identityNumber),
                 ninVerifiedAt: new Date(),
               };
+        // Save validation before provisioning, so an uncertain creation can be
+        // reconciled by externalReference without repeating its POST or OTP.
         await tx.kycVerification.upsert({
           where: { userId },
           create: {
@@ -126,25 +163,63 @@ export class FinanceIdentityService {
             provider: 'safe-haven',
             status: 'VERIFIED',
             ...identity,
-            providerRef: { bankIdentityId: dto.identityId },
+            providerRef: { bankIdentityId: dto.identityId, bankIdentityType: dto.identityType },
           },
           update: {
             provider: 'safe-haven',
             status: 'VERIFIED',
             ...identity,
-            providerRef: { bankIdentityId: dto.identityId },
+            providerRef: { bankIdentityId: dto.identityId, bankIdentityType: dto.identityType },
           },
         });
       });
+      provisioning = true;
+      const bank = object(
+        await this.safe.call('/accounts/v2/subaccount', 'POST', {
+          phoneNumber: profile.phone,
+          emailAddress: profile.email,
+          externalReference: `bonde:${userId}`,
+          identityType: dto.identityType,
+          identityNumber: dto.identityNumber,
+          identityId: dto.identityId,
+          autoSweep: false,
+        }),
+      );
+      const bankId = string(bank._id),
+        accountNumber = string(bank.accountNumber),
+        accountName = string(bank.accountName);
+      if (
+        !/^\d{10}$/.test(accountNumber) ||
+        (bank.externalReference !== undefined && bank.externalReference !== `bonde:${userId}`)
+      )
+        throw new ProviderError(false, 502);
+      await this.prisma.financeCustomer.update({
+        where: { userId },
+        data: {
+          bankAccountId: bankId,
+          bankAccountNumber: accountNumber,
+          bankAccountName: accountName,
+          bankCode: this.config.get('finance').safeHavenBankCode,
+          bankStatus: 'READY',
+          status: customer.sudoId ? 'READY' : 'PENDING',
+        },
+      });
       return { completed: true };
     } catch (error) {
-      if (error instanceof ProviderError && error.definitive)
+      if (!provisioning || (error instanceof ProviderError && error.definitive))
         await this.prisma.financeCustomer.update({
           where: { userId },
           data: { bankStatus: 'PENDING' },
         });
+      if (error instanceof BadRequestException) throw error;
+      if (!provisioning && error instanceof ProviderError && error.definitive)
+        throw new BadRequestException(
+          'Safe Haven could not validate that code. Check the code or restart verification.',
+        );
       throw new ServiceUnavailableException(
-        'Bank setup could not be confirmed. Refresh before retrying.',
+        provisioning
+          ? 'Bank setup could not be confirmed. Refresh its status before retrying.'
+          : 'Safe Haven verification is temporarily unavailable. Try again.',
       );
     }
   }
@@ -156,6 +231,16 @@ export class FinanceIdentityService {
       update: {},
     });
     if (customer.sudoId) return { completed: true };
+    const kyc = await this.prisma.kycVerification.findUnique({ where: { userId } });
+    if (
+      !customer.bankAccountId ||
+      customer.bankStatus !== 'READY' ||
+      !this.identityProof(kyc, customer.identityRef, dto) ||
+      (!profile.phoneVerified && customer.identityHash !== this.bankChallenge(dto, profile))
+    )
+      throw new BadRequestException(
+        'Complete Safe Haven bank identity verification with these details before card setup',
+      );
     if (
       !dto.firstName.trim() ||
       !dto.lastName.trim() ||

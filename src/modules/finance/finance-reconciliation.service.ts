@@ -117,7 +117,7 @@ export class FinanceReconciliation {
         if (!Array.isArray(rows)) break;
         const account = rows.map(object).find((a) => a.accountNumber === c.treasuryAccountNumber);
         if (account) {
-          const amount = new Prisma.Decimal(String(account.availableBalance));
+          const amount = new Prisma.Decimal(String(account.accountBalance));
           if (amount.isFinite()) treasury = amount.toFixed(2);
           break;
         }
