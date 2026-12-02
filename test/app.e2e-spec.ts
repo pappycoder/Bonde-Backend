@@ -312,7 +312,7 @@ describe('App (e2e) — storage', () => {
 
     const jwks = app.get(JwksService);
     vi.spyOn(jwks, 'verify').mockResolvedValue({
-      userId: 'u-123',
+      userId: '123',
       email: 'me@bonde.app',
       phone: null,
       role: 'ADMIN',
@@ -379,7 +379,7 @@ describe('App (e2e) — storage', () => {
     const res = await request(app.getHttpServer())
       .post('/storage/upload-url')
       .set('Authorization', 'Bearer valid-token')
-      .send({ bucket: 'bonde-avatars', path: '../etc/passwd', contentType: 'image/jpeg' })
+      .send({ bucket: 'bonde-avatars', path: 'u-123/../etc/passwd', contentType: 'image/jpeg' })
       .expect(400);
 
     expect(res.body).toMatchObject({
@@ -392,7 +392,7 @@ describe('App (e2e) — storage', () => {
     const res = await request(app.getHttpServer())
       .post('/storage/upload-url')
       .set('Authorization', 'Bearer valid-token')
-      .send({ bucket: 'bonde-avatars', path: 'u-1/notes.txt', contentType: 'text/plain' })
+      .send({ bucket: 'bonde-avatars', path: 'u-123/notes.txt', contentType: 'text/plain' })
       .expect(400);
 
     expect(res.body.statusCode).toBe(400);

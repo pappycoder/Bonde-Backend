@@ -170,6 +170,43 @@ export class StorageService {
   }
 
   /** Server-side upload (admin/trusted flows; mobile uses `signUploadUrl`). */
+  async readBounded(bucket: StorageBucketName, path: string, maxBytes: number): Promise<Buffer> {
+    this.getBucket(bucket);
+    const encoded = this.validatePath(bucket, path);
+    try {
+      const response = await fetch(`${this.baseUrl}/object/authenticated/${bucket}/${encoded}`, {
+        headers: this.authHeaders(),
+        redirect: 'error',
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!response.ok || !response.body) throw new Error('Unreadable object');
+      if (Number(response.headers.get('content-length')) > maxBytes) {
+        await response.body.cancel();
+        throw new BadRequestException('Uploaded file is too large');
+      }
+      const reader = response.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          size += value.byteLength;
+          if (size > maxBytes) throw new BadRequestException('Uploaded file is too large');
+          chunks.push(value);
+        }
+      } finally {
+        await reader.cancel().catch(() => undefined);
+      }
+      return Buffer.concat(chunks);
+    } catch (error) {
+      if (error instanceof BadRequestException) throw error;
+      throw new ServiceUnavailableException(
+        'Uploaded file could not be read. Retry after upload completes.',
+      );
+    }
+  }
+
   async upload(
     bucketName: StorageBucketName,
     path: string,

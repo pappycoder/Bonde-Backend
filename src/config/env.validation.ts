@@ -17,6 +17,7 @@ export const envValidationSchema = Joi.object({
   AI_PRICING_APPROVED: Joi.boolean().default(false),
   OPENAI_API_KEY: Joi.string().allow('').default(''),
   OPENAI_SHOPPING_MODEL: Joi.string().empty('').default('gpt-6-luna'),
+  OPENAI_TRANSCRIPTION_MODEL: Joi.string().empty('').default('gpt-transcribe'),
   BRAVE_SEARCH_API_KEY: Joi.string().allow('').default(''),
   SHOPPING_MERCHANT_HOSTS: Joi.string().allow('').default(''),
   SERVICE_PURCHASES_ENABLED: Joi.boolean().default(false),

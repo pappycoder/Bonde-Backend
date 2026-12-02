@@ -98,6 +98,17 @@ function setup(balance = '20000.00') {
       }),
     },
     billingOrder: {
+      findMany: vi.fn(async ({ where }) =>
+        state.orders.filter(
+          (o) =>
+            (!where.userId || o.userId === where.userId) &&
+            (!where.productId || o.productId === where.productId) &&
+            (!where.status || o.status === where.status) &&
+            (!where.paidAt || o.paidAt) &&
+            (!where.periodEnd || (o.periodEnd && o.periodEnd > where.periodEnd.gt)) &&
+            (!where.user || (state.credits.periodEnd && state.credits.periodEnd <= new Date())),
+        ),
+      ),
       findFirst: vi.fn(
         async ({ where }) =>
           state.orders.find(

@@ -137,7 +137,16 @@ export class ShoppingAgent extends ChatAgent {
       : AbortSignal.timeout(60_000);
     const messages: unknown[] = input.messages.slice(-30).map((m) => ({
       role: m.role === 'ASSISTANT' ? 'assistant' : 'user',
-      content: m.content.slice(-8000),
+      content: m.files?.length
+        ? [
+            { type: 'input_text', text: m.content.slice(-8000) },
+            ...m.files.map((file) =>
+              file.contentType === 'application/pdf'
+                ? { type: 'input_file', file_url: file.url }
+                : { type: 'input_image', image_url: file.url, detail: 'low' },
+            ),
+          ]
+        : m.content.slice(-8000),
     }));
     while (JSON.stringify(messages).length > 48_000 && messages.length > 1) messages.shift();
     const discoveries = new Map<string, ShoppingDiscoveryDto>();

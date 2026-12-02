@@ -1,4 +1,15 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  NotFoundException,
+  Post,
+  Query,
+} from '@nestjs/common';
+import { CurrentUser } from '../../modules/auth/decorators/current-user.decorator.js';
+import type { AuthPrincipal } from '../../modules/auth/principal/auth-principal.js';
 import {
   ApiBearerAuth,
   ApiCreatedResponse,
@@ -38,7 +49,11 @@ export class StorageController {
   @ApiOperation({ summary: 'Get a short-lived signed upload (PUT) URL' })
   @ApiCreatedResponse({ type: SignedUploadUrlResponseDto })
   @ApiErrorResponse()
-  signUpload(@Body() dto: SignUploadUrlDto): Promise<SignedUploadUrlResponseDto> {
+  signUpload(
+    @CurrentUser() user: AuthPrincipal,
+    @Body() dto: SignUploadUrlDto,
+  ): Promise<SignedUploadUrlResponseDto> {
+    this.owned(user.userId, dto.path);
     return this.storage.signUploadUrl(dto.bucket as StorageBucketName, dto.path, {
       contentType: dto.contentType,
       size: dto.size,
@@ -50,7 +65,11 @@ export class StorageController {
   @ApiOperation({ summary: 'Get a short-lived signed read URL' })
   @ApiOkResponse({ type: SignedUrlResponseDto })
   @ApiErrorResponse()
-  signDownload(@Query() query: SignUrlQueryDto): Promise<SignedUrlResponseDto> {
+  signDownload(
+    @CurrentUser() user: AuthPrincipal,
+    @Query() query: SignUrlQueryDto,
+  ): Promise<SignedUrlResponseDto> {
+    this.owned(user.userId, query.path);
     return this.storage.signDownloadUrl(query.bucket as StorageBucketName, query.path, {
       expiresIn: query.expiresIn,
     });
@@ -62,5 +81,8 @@ export class StorageController {
   @ApiErrorResponse()
   publicUrl(@Query() query: PublicUrlQueryDto): PublicUrlResponseDto {
     return this.storage.getPublicUrl(query.bucket as StorageBucketName, query.path);
+  }
+  private owned(userId: string, path: string) {
+    if (!path.startsWith(`u-${userId}/`)) throw new NotFoundException('File not found');
   }
 }

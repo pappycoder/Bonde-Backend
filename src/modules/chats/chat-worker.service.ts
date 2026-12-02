@@ -1,4 +1,5 @@
-import { Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import { Injectable, Optional, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import { ChatMedia } from './chat-media.service.js';
 import { shouldRunBackgroundJobs } from '../../common/runtime.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { ChatRepliesService } from './chat-replies.service.js';
@@ -10,6 +11,7 @@ export class ChatWorker implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly prisma: PrismaService,
     private readonly replies: ChatRepliesService,
+    @Optional() private readonly media?: ChatMedia,
   ) {}
   onModuleInit() {
     if (!shouldRunBackgroundJobs()) return;
@@ -23,6 +25,7 @@ export class ChatWorker implements OnModuleInit, OnModuleDestroy {
     if (this.running) return;
     this.running = true;
     try {
+      await this.media?.cleanup();
       const queued = await this.prisma.aiChatTurn.findMany({
         where: { status: 'RESERVED', leaseUntil: { gt: new Date() } },
         take: 5,
