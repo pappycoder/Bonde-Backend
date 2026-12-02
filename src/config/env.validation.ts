@@ -126,7 +126,7 @@ export const envValidationSchema = Joi.object({
     .optional()
     .allow(''),
 
-  TERMII_API_KEY: Joi.string().required(),
+  TERMII_API_KEY: Joi.string().optional().allow('').default(''),
   TERMII_SENDER_ID: Joi.string().max(11).default('Bonde'),
 
   // FCM push delivery. Optional — when unset, `registerDevice` endpoints keep

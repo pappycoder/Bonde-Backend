@@ -49,6 +49,31 @@ export function seedQueueDeployment(manifest, target, deployment, kinds, run = s
     (details.target === 'production') !== (target === 'production')
   )
     throw new Error('Deployment project, environment or readiness does not match');
+  // A full seed retires the previous generation. Never let an older production
+  // deployment take queue ownership away from the API users are calling.
+  if (!kinds && target === 'production') {
+    let publicUrl;
+    try {
+      publicUrl = new URL(vars.PUBLIC_URL);
+    } catch {
+      throw new Error('Production queue activation requires the published PUBLIC_URL');
+    }
+    const published = JSON.parse(
+      cli([
+        'api',
+        `/v13/deployments/${encodeURIComponent(publicUrl.hostname)}?teamId=${encodeURIComponent(manifest.project.orgId)}`,
+        '--raw',
+      ]),
+    );
+    if (
+      !details.id ||
+      published.id !== details.id ||
+      published.projectId !== manifest.project.id ||
+      published.readyState !== 'READY' ||
+      published.target !== 'production'
+    )
+      throw new Error('Activate queues only on the currently published production deployment');
+  }
   const token = vars.FINANCE_JOB_TOKEN;
   if (!token || /[\r\n]/.test(token)) throw new Error('A valid job token is required');
   const dir = mkdtempSync(join(tmpdir(), 'bonde-queue-seed-'));
