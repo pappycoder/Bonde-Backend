@@ -166,11 +166,36 @@ jobs:
     runs-on: ubuntu-latest
     if: always()
     needs: [format, lint, unit, build, e2e, env-tools]
+    permissions:
+      contents: read
+      statuses: write
     steps:
       - name: Require every check
         env:
           RESULTS: ${{ toJSON(needs) }}
         run: node -e 'if(Object.values(JSON.parse(process.env.RESULTS)).some(j=>j.result!=="success"))process.exit(1)'
+      - name: Report the full gate for manually dispatched runs
+        if: always() && github.event_name == 'workflow_dispatch'
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'JS'
+          const passed = Object.values(JSON.parse(process.env.RESULTS)).every(job => job.result === 'success');
+          const response = await fetch(`${process.env.GITHUB_API_URL}/repos/${process.env.GITHUB_REPOSITORY}/statuses/${process.env.GITHUB_SHA}`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${process.env.GH_TOKEN}`, 'Content-Type': 'application/json', Accept: 'application/vnd.github+json' },
+            body: JSON.stringify({
+              state: passed ? 'success' : 'failure',
+              context: 'All checks passed',
+              description: passed ? 'Every backend quality gate passed' : 'A backend quality gate failed',
+              target_url: `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`,
+            }),
+            signal: AbortSignal.timeout(30000),
+          });
+          if (!response.ok) throw new Error(`Could not publish the verified CI result: HTTP ${response.status}`);
+          if (!passed) process.exitCode = 1;
+          JS
 
   deploy:
     name: Deploy checked commit
