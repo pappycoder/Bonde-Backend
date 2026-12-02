@@ -109,6 +109,7 @@ export class FinanceController {
     private readonly safe: SafeHavenClient,
     private readonly sudo: SudoClient,
     private readonly merchants: FinanceMerchants,
+    private readonly reconciliation: FinanceReconciliation,
   ) {}
   @Get('capabilities')
   @ApiOperation({ summary: 'Live programme availability and confirmed fees' })
@@ -119,6 +120,15 @@ export class FinanceController {
   @ApiOperation({ summary: 'Live wallets and banking onboarding status' })
   overview(@CurrentUser() p: AuthPrincipal) {
     return this.finance.overview(p.userId);
+  }
+  @Post('identity/reconcile')
+  @StrictThrottle()
+  @ApiOperation({
+    summary: 'Recover your existing bank or cardholder provisioning after an uncertain response',
+  })
+  reconcileIdentity(@CurrentUser() p: AuthPrincipal) {
+    this.capabilities.assertEnabled();
+    return this.reconciliation.customer(p.userId);
   }
   @Post('identity/bank/initiate')
   @StrictThrottle()

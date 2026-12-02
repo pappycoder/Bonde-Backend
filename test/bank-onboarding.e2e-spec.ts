@@ -19,6 +19,7 @@ const legal = {
 };
 describe('Safe Haven bank onboarding persists verified evidence without app SMS', () => {
   let ctx: BootedE2EApp;
+  let loseBankResponse = false;
   const sms = {
     send: vi.fn(async () => {
       throw new Error('Separate SMS must not be used');
@@ -31,19 +32,31 @@ describe('Safe Haven bank onboarding persists verified evidence without app SMS'
         if (body?.otp !== '123456') throw new ProviderError(true, 400);
         return { _id: 'identity-1' };
       }
-      if (path === '/accounts/v2/subaccount')
+      if (path === '/accounts/v2/subaccount') {
+        if (loseBankResponse) throw new ProviderError(false, 0);
         return {
           _id: 'bank-1',
           accountNumber: '0000000000',
           accountName: 'Test User',
           externalReference: `bonde:${SEED_USER_ID}`,
         };
+      }
+      if (path.startsWith('/accounts?'))
+        return [
+          {
+            _id: 'bank-1',
+            accountNumber: '0000000000',
+            accountName: 'Test User',
+            externalReference: `bonde:${SEED_USER_ID}`,
+          },
+        ];
       throw new Error('Unexpected provider request');
     }),
   };
   const sudo = { call: vi.fn(async () => ({ _id: 'sudo-1' })) };
   beforeEach(async () => {
     vi.clearAllMocks();
+    loseBankResponse = false;
     ctx = await bootFinanceE2EApp({
       overrides: [
         { token: SafeHavenClient, useValue: safe },
@@ -113,5 +126,27 @@ describe('Safe Haven bank onboarding persists verified evidence without app SMS'
       .expect(201);
     expect(safe.call.mock.calls.filter(([p]) => p === '/accounts/v2/subaccount')).toHaveLength(1);
     expect(sms.send).not.toHaveBeenCalled();
+  });
+  it('recovers an uncertain owned subaccount without repeating its creation or changing phone verification', async () => {
+    await ctx.http.post('/finance/identity/bank/initiate').send(identity).expect(201);
+    loseBankResponse = true;
+    await ctx.http
+      .post('/finance/identity/bank/complete')
+      .send({ ...identity, identityId: 'identity-1', otp: '123456' })
+      .expect(503);
+    expect(
+      (await ctx.prisma.financeCustomer.findUniqueOrThrow({ where: { userId: SEED_USER_ID } }))
+        .bankStatus,
+    ).toBe('PROCESSING');
+    await ctx.http.post('/finance/identity/reconcile').send({}).expect(201);
+    const bank = await ctx.prisma.financeCustomer.findUniqueOrThrow({
+      where: { userId: SEED_USER_ID },
+    });
+    expect(bank.bankStatus).toBe('READY');
+    expect(bank.bankAccountId).toBe('bank-1');
+    expect(safe.call.mock.calls.filter(([p]) => p === '/accounts/v2/subaccount')).toHaveLength(1);
+    expect(
+      (await ctx.prisma.profile.findUniqueOrThrow({ where: { id: SEED_USER_ID } })).phoneVerified,
+    ).toBe(false);
   });
 });
