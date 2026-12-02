@@ -5,6 +5,7 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { ApprovalStatus, MessageRole, Prisma } from '@prisma/client';
 import { plainToInstance } from 'class-transformer';
@@ -14,6 +15,7 @@ import { PrismaService } from '../../prisma/prisma.service.js';
 import { shoppingDeadline } from './shopping-deadline.js';
 import { ChatTurnsService } from './chat-turns.service.js';
 import { ChatAgent } from './chat-agent.js';
+import { ChatMedia } from './chat-media.service.js';
 import { AssistantReplyDto } from './chat-replies.dto.js';
 
 type Envelope = AssistantReplyDto & { version: 1; replyTo: string };
@@ -24,6 +26,7 @@ export class ChatRepliesService {
     private readonly agent: ChatAgent,
     private readonly addresses: DeliveryAddressService,
     private readonly turns: ChatTurnsService,
+    @Optional() private readonly media?: ChatMedia,
   ) {}
 
   async respond(userId: string, chatId: string, messageId: string) {
@@ -46,6 +49,15 @@ export class ChatRepliesService {
       return this.prisma.message.findUniqueOrThrow({ where: { id: turn.replyId } });
     try {
       const delivery = await this.addresses.context(userId);
+      const files =
+        (await this.media?.modelFiles(
+          userId,
+          chatId,
+          messages
+            .slice(0, target + 1)
+            .slice(-30)
+            .map((m) => m.id),
+        )) ?? [];
       const signal = AbortSignal.timeout(60_000);
       const result = await shoppingDeadline(
         this.agent.reply({
@@ -53,7 +65,11 @@ export class ChatRepliesService {
           signal,
           userId,
           chatId,
-          messages: messages.slice(0, target + 1).map(({ role, content }) => ({ role, content })),
+          messages: messages.slice(0, target + 1).map(({ id, role, content }) => ({
+            role,
+            content,
+            files: files.filter((file) => file.messageId === id),
+          })),
         }),
         signal,
       );

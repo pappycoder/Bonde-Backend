@@ -12,7 +12,11 @@ export abstract class ChatAgent {
     signal?: AbortSignal;
     userId: string;
     chatId: string;
-    messages: Array<{ role: string; content: string }>;
+    messages: Array<{
+      role: string;
+      content: string;
+      files?: Array<{ contentType: string; url: string }>;
+    }>;
   }): Promise<
     AssistantReplyDto & {
       chargeable?: boolean;

@@ -1,5 +1,6 @@
 import {
   ConflictException,
+  BadRequestException,
   Injectable,
   NotFoundException,
   type OnModuleDestroy,
@@ -10,6 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { AiCreditsService } from '../billing/ai-credits.service.js';
 import { shouldRunBackgroundJobs } from '../../common/runtime.js';
+import { chatFileView } from './chat-media.service.js';
 
 @Injectable()
 export class ChatTurnsService implements OnModuleInit, OnModuleDestroy {
@@ -27,7 +29,13 @@ export class ChatTurnsService implements OnModuleInit, OnModuleDestroy {
     clearInterval(this.timer);
   }
 
-  async submit(userId: string, chatId: string, content: string, requestKey: string = randomUUID()) {
+  async submit(
+    userId: string,
+    chatId: string,
+    content: string,
+    requestKey: string = randomUUID(),
+    fileIds: string[] = [],
+  ) {
     return this.prisma.$transaction(async (tx) => {
       await this.credits.lock(tx, userId);
       if (!(await tx.chat.findFirst({ where: { id: chatId, userId } })))
@@ -39,7 +47,28 @@ export class ChatTurnsService implements OnModuleInit, OnModuleDestroy {
         const message = await tx.message.findUniqueOrThrow({ where: { id: existing.messageId } });
         if (existing.chatId !== chatId || message.content !== content)
           throw new ConflictException('Request identity belongs to another message');
+        const bound = await tx.chatFile.findMany({
+          where: { messageId: message.id },
+          select: { id: true },
+        });
+        if (bound.length !== fileIds.length || bound.some((file) => !fileIds.includes(file.id)))
+          throw new ConflictException('Request identity belongs to different attachments');
         return { turn: existing, message };
+      }
+      if (fileIds.length) {
+        const files = await tx.chatFile.findMany({
+          where: {
+            id: { in: fileIds },
+            chatId,
+            messageId: null,
+            ready: true,
+            contentType: { not: 'audio/mp4' },
+          },
+        });
+        if (files.length !== fileIds.length)
+          throw new BadRequestException(
+            'One or more attachments are not ready or do not belong to this chat.',
+          );
       }
       const id = randomUUID();
       await this.releaseStale(tx, userId);
@@ -53,7 +82,14 @@ export class ChatTurnsService implements OnModuleInit, OnModuleDestroy {
         });
       const grantId = await this.credits.reserve(tx, userId, `${id}:1`);
       const message = await tx.message.create({
-        data: { id: randomUUID(), chatId, role: 'USER', content },
+        data: {
+          id: randomUUID(),
+          chatId,
+          role: 'USER',
+          content,
+          ...(fileIds.length ? { files: { connect: fileIds.map((id) => ({ id })) } } : {}),
+        },
+        include: { files: { select: chatFileView } },
       });
       const turn = await tx.aiChatTurn.create({
         data: {
@@ -175,7 +211,10 @@ export class ChatTurnsService implements OnModuleInit, OnModuleDestroy {
     if (!turn) throw new NotFoundException('Chat turn not found');
     return {
       id: turn.id,
-      message: await this.prisma.message.findUnique({ where: { id: turn.messageId } }),
+      message: await this.prisma.message.findUnique({
+        where: { id: turn.messageId },
+        include: { files: { select: chatFileView } },
+      }),
       messageId: turn.messageId,
       status: turn.status,
       failureCode: turn.failureCode,

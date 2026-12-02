@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
   ServiceUnavailableException,
+  Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
@@ -14,9 +15,19 @@ import { FinanceCapabilities } from '../finance/finance-capabilities.service.js'
 import { currencyOf, systemKey, walletKey } from '../finance/finance.types.js';
 import { LedgerService } from '../finance/ledger.service.js';
 import { PasscodeService } from '../passcode/passcode.service.js';
-import { CREDIT_PACKS, PREMIUM_MONTHLY, WELCOME_CREDITS } from './billing.catalog.js';
+import {
+  billingDate,
+  billingProduct,
+  isPremiumProduct,
+  PREMIUM_ANNUAL,
+  CREDIT_PACKS,
+  PREMIUM_MONTHLY,
+  WELCOME_CREDITS,
+} from './billing.catalog.js';
 import { AiCreditsService } from './ai-credits.service.js';
+import { SafeHavenCheckout, type VerifiedPayment } from './safe-haven-checkout.service.js';
 import { BillingOrderDto } from './billing.dto.js';
+import { QueueJobs } from '../../common/jobs/queue-jobs.service.js';
 
 @Injectable()
 export class BillingService {
@@ -27,6 +38,8 @@ export class BillingService {
     private readonly ledger: LedgerService,
     private readonly capabilities: FinanceCapabilities,
     private readonly credits: AiCreditsService,
+    private readonly hosted?: SafeHavenCheckout,
+    @Optional() private readonly jobs?: QueueJobs,
   ) {}
   catalog() {
     const settings = this.config.get('profileHub', { infer: true });
@@ -34,12 +47,14 @@ export class BillingService {
       free: { welcomeCredits: WELCOME_CREDITS },
       premium: PREMIUM_MONTHLY,
       packs: CREDIT_PACKS,
-      annual: null,
-      billingEnabled: settings.billingEnabled && this.capabilities.view().currencies.NGN.enabled,
+      annual: PREMIUM_ANNUAL,
+      billingEnabled:
+        settings.billingEnabled &&
+        (this.capabilities.view().currencies.NGN.enabled || !!this.hosted?.enabled()),
       methods: {
         wallet: settings.billingEnabled && this.capabilities.view().currencies.NGN.enabled,
         card: false,
-        newCard: false,
+        bankTransfer: settings.billingEnabled && !!this.hosted?.enabled(),
       },
       legal: {
         terms: settings.termsUrl,
@@ -61,7 +76,7 @@ export class BillingService {
       const mandate =
         profile.cardPlan === 'PREMIUM'
           ? await tx.billingOrder.findFirst({
-              where: { userId, kind: 'PREMIUM', status: 'SUCCESS', paymentMethod: 'WALLET' },
+              where: { userId, kind: 'PREMIUM', status: 'SUCCESS' },
               orderBy: { createdAt: 'desc' },
             })
           : null;
@@ -69,6 +84,9 @@ export class BillingService {
         welcomeAllowance: WELCOME_CREDITS,
         renewalRequiresReview: !!mandate && !this.currentOffer(mandate),
         plan: premium ? 'PREMIUM' : 'FREE',
+        billingInterval: mandate?.productId === PREMIUM_ANNUAL.id ? 'ANNUAL' : 'MONTHLY',
+        renewalMethod:
+          mandate?.paymentMethod === 'BANK_TRANSFER' ? 'EXTERNAL_MANUAL' : 'WALLET_AUTOMATIC',
         billingEmail: profile.email,
         periodEnd: profile.cardPlanExpiresAt,
         cancelAtPeriodEnd: profile.billingCancelAtPeriodEnd,
@@ -78,12 +96,9 @@ export class BillingService {
     });
   }
   async create(userId: string, dto: BillingOrderDto) {
-    const product =
-      dto.productId === PREMIUM_MONTHLY.id
-        ? PREMIUM_MONTHLY
-        : CREDIT_PACKS.find((pack) => pack.id === dto.productId);
+    const product = billingProduct(dto.productId);
     if (!product) throw new BadRequestException('Choose a current product');
-    const kind = dto.productId === PREMIUM_MONTHLY.id ? 'PREMIUM' : 'CREDITS';
+    const kind = isPremiumProduct(dto.productId) ? 'PREMIUM' : 'CREDITS';
     if (kind === 'PREMIUM' && !dto.recurringConsent)
       throw new BadRequestException('Review and accept the subscription terms first.');
     if (dto.paymentMethod === 'CARD') {
@@ -103,7 +118,16 @@ export class BillingService {
           throw new ConflictException('This purchase identity belongs to another product.');
         if (existing.status === 'SUCCESS') return this.view(existing);
         this.assertCurrentOffer(existing);
-        if (existing.status === 'PENDING') return this.view(existing);
+        if (existing.status === 'PENDING') {
+          if (
+            existing.paymentMethod !== dto.paymentMethod ||
+            (existing.cardId ?? null) !== (dto.cardId ?? null)
+          )
+            throw new ConflictException(
+              'Cancel the existing purchase before changing payment methods.',
+            );
+          return this.view(existing);
+        }
         const retry = await tx.billingOrder.update({
           where: { id: existing.id },
           data: {
@@ -136,6 +160,156 @@ export class BillingService {
     if (!order) throw new NotFoundException('Purchase not found');
     return this.view(order);
   }
+  private async startCheckout(userId: string, id: string) {
+    if (!this.hosted?.enabled())
+      throw new ServiceUnavailableException('Secure bank-transfer checkout is not configured.');
+    const prepared = await this.prisma.$transaction(async (tx) => {
+      await this.credits.lock(tx, userId);
+      const order = await tx.billingOrder.findFirst({ where: { id, userId } });
+      if (!order) throw new NotFoundException('Purchase not found');
+      if (order.status === 'SUCCESS') return { order, profile: null };
+      if (order.status !== 'PENDING' || order.paymentMethod !== 'BANK_TRANSFER')
+        throw new ConflictException('This purchase cannot start bank-transfer checkout.');
+      this.assertCurrentOffer(order);
+      const profile = await tx.profile.findUniqueOrThrow({ where: { id: userId } });
+      if (order.kind === 'PREMIUM') {
+        if (
+          profile.cardPlan === 'PREMIUM' &&
+          (!profile.cardPlanExpiresAt || profile.cardPlanExpiresAt > new Date())
+        )
+          throw new ConflictException('Premium is already active.');
+        const another = await tx.billingOrder.findFirst({
+          where: {
+            userId,
+            id: { not: id },
+            kind: 'PREMIUM',
+            status: 'PENDING',
+            checkoutStartedAt: { not: null },
+          },
+        });
+        if (another) throw new ConflictException('Resolve your existing Premium checkout first.');
+      }
+      const checkout = await this.hosted!.checkout(
+        { ...order, amount: order.amount.toFixed(2) },
+        { email: profile.email, name: profile.fullName ?? 'Bonde customer', phone: profile.phone },
+      );
+      const started = await tx.billingOrder.update({
+        where: { id },
+        data: { checkoutStartedAt: order.checkoutStartedAt ?? new Date() },
+      });
+      return { order: started, profile, checkout };
+    });
+    return {
+      ...this.view(prepared.order),
+      ...(prepared.profile ? { checkout: prepared.checkout } : {}),
+    };
+  }
+  async reconcile(userId: string, id: string) {
+    const order = await this.prisma.billingOrder.findFirst({ where: { id, userId } });
+    if (!order) throw new NotFoundException('Purchase not found');
+    if (order.status === 'SUCCESS') return this.view(order);
+    if (order.paymentMethod !== 'BANK_TRANSFER' || !order.checkoutStartedAt || !this.hosted)
+      throw new ConflictException('This purchase has no secure checkout to verify.');
+    const payment = await this.hosted.verify(`bonde-billing-${id}`);
+    if (!payment.successful) return this.view(order);
+    this.assertPayment(order, payment);
+    return this.settle(userId, id, undefined, payment);
+  }
+  async providerEvent(reference: string) {
+    if (!this.hosted) throw new ServiceUnavailableException('Secure checkout unavailable');
+    const id = reference.match(
+      /^bonde-billing-([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/,
+    )?.[1];
+    if (!id) return;
+    const order = await this.prisma.billingOrder.findUnique({ where: { id } });
+    if (
+      !order ||
+      order.status !== 'PENDING' ||
+      order.paymentMethod !== 'BANK_TRANSFER' ||
+      !order.checkoutStartedAt
+    )
+      return;
+    const payment = await this.hosted.verify(reference);
+    if (!payment.successful) return;
+    this.assertPayment(order, payment);
+    await this.settle(order.userId, id, undefined, payment);
+  }
+  private assertPayment(
+    order: {
+      id: string;
+      amount: Prisma.Decimal;
+      currency: string;
+      paymentMethod: string;
+      checkoutStartedAt: Date | null;
+    },
+    payment: VerifiedPayment,
+  ) {
+    if (
+      !payment.successful ||
+      !/^\d{30}$/.test(payment.id) ||
+      payment.reference !== `bonde-billing-${order.id}` ||
+      payment.currency !== order.currency ||
+      !/^\d+(\.\d{1,2})?$/.test(payment.amount) ||
+      !order.amount.equals(payment.amount) ||
+      order.paymentMethod !== 'BANK_TRANSFER' ||
+      !order.checkoutStartedAt
+    )
+      throw new ConflictException(
+        'Provider payment does not match this purchase. No entitlement was granted.',
+      );
+  }
+  /** Release the current monthly allowance within a paid annual term. No idle polling. */
+  async nextAnnualCreditAt(): Promise<Date | null> {
+    const rows = await this.prisma.$queryRaw<Array<{ dueAt: Date | null }>>`
+      SELECT MIN(c.period_end) AS "dueAt" FROM ai_credit_accounts c
+      JOIN profiles p ON p.id=c.user_id
+      JOIN billing_orders b ON b.user_id=p.id AND b.period_end=p.card_plan_expires_at
+      WHERE b.product_id='premium-annual' AND b.status='SUCCESS' AND b.period_end>NOW()
+      AND p.card_plan='PREMIUM'`;
+    return rows[0]?.dueAt ?? null;
+  }
+  private async releaseAnnualCredits() {
+    const now = new Date();
+    const annual = await this.prisma.billingOrder.findMany({
+      where: {
+        productId: PREMIUM_ANNUAL.id,
+        status: 'SUCCESS',
+        paidAt: { not: null },
+        periodEnd: { gt: now },
+        user: { aiCredits: { periodEnd: { lte: now } } },
+      },
+      orderBy: { createdAt: 'asc' },
+      take: 100,
+    });
+    for (const order of annual) {
+      await this.prisma.$transaction(async (tx) => {
+        await this.credits.lock(tx, order.userId);
+        const profile = await tx.profile.findUniqueOrThrow({ where: { id: order.userId } });
+        if (
+          !order.paidAt ||
+          !order.periodEnd ||
+          profile.cardPlan !== 'PREMIUM' ||
+          profile.cardPlanExpiresAt?.getTime() !== order.periodEnd.getTime()
+        )
+          return;
+        let month = 0;
+        while (month < 11 && billingDate(order.paidAt, month + 1) <= now) month++;
+        const sourceKey =
+          month === 0 ? `billing:${order.id}` : `billing:${order.id}:month:${month}`;
+        const exists = await tx.aiCreditGrant.findUnique({ where: { sourceKey } });
+        if (exists) return;
+        await this.credits.initialize(tx, order.userId);
+        const expiresAt = billingDate(order.paidAt, month + 1);
+        const units = order.credits / 12;
+        await this.credits.add(tx, order.userId, 'PLAN', sourceKey, units, expiresAt);
+        await tx.aiCreditAccount.update({
+          where: { userId: order.userId },
+          data: { planGranted: units, planUsed: 0, periodEnd: expiresAt },
+        });
+        await this.credits.project(tx, order.userId);
+      });
+    }
+  }
   async confirm(userId: string, id: string, code: string) {
     await this.passcode.validate(userId, code);
     const settings = this.config.get('profileHub', { infer: true });
@@ -143,9 +317,12 @@ export class BillingService {
       throw new ServiceUnavailableException(
         'Payments are temporarily unavailable. No charge was made.',
       );
+    const order = await this.prisma.billingOrder.findFirst({ where: { id, userId } });
+    if (!order) throw new NotFoundException('Purchase not found');
+    if (order.paymentMethod === 'BANK_TRANSFER') return this.startCheckout(userId, id);
     return this.settle(userId, id);
   }
-  private async settle(userId: string, id: string, renewalDue?: Date) {
+  private async settle(userId: string, id: string, renewalDue?: Date, external?: VerifiedPayment) {
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "profiles" WHERE "id" = ${userId}::uuid FOR UPDATE`;
       const order = await tx.billingOrder.findFirst({ where: { id, userId } });
@@ -153,8 +330,12 @@ export class BillingService {
       if (order.status === 'SUCCESS') return this.view(order);
       if (order.status !== 'PENDING')
         throw new ConflictException('Retry the confirmed failed purchase before paying again.');
-      this.assertCurrentOffer(order);
-      if (order.paymentMethod !== 'WALLET')
+      if (external) this.assertPayment(order, external);
+      else this.assertCurrentOffer(order);
+      if (
+        order.paymentMethod !== 'WALLET' &&
+        !(order.paymentMethod === 'BANK_TRANSFER' && external)
+      )
         throw new ServiceUnavailableException(
           'Card payment processing is not configured. No charge was made.',
         );
@@ -176,15 +357,31 @@ export class BillingService {
       ) {
         throw new ConflictException('Premium is already active for this billing period.');
       }
+      if (order.kind === 'PREMIUM' && !external) {
+        const pendingCard = await tx.billingOrder.findFirst({
+          where: {
+            userId,
+            id: { not: id },
+            kind: 'PREMIUM',
+            status: 'PENDING',
+            paymentMethod: 'BANK_TRANSFER',
+            checkoutStartedAt: { not: null },
+          },
+        });
+        if (pendingCard)
+          throw new ConflictException(
+            'Resolve the existing Premium bank-transfer checkout before paying from your wallet.',
+          );
+      }
       const wallet = await tx.wallet.findFirst({ where: { account: { userId }, isActive: true } });
       if (!wallet) throw new NotFoundException('Wallet not found');
       if (order.currency !== 'NGN')
         throw new BadRequestException('Wallet currency does not match this purchase.');
-      this.capabilities.assertCurrency(currencyOf(order.currency));
+      if (!external) this.capabilities.assertCurrency(currencyOf(order.currency));
       const available = await tx.financeAccount.findUnique({
         where: { key: walletKey(userId, order.currency) },
       });
-      if (!available || available.balance.lt(order.amount)) {
+      if (!external && (!available || available.balance.lt(order.amount))) {
         if (renewalDue)
           await tx.profile.update({
             where: { id: userId },
@@ -203,11 +400,13 @@ export class BillingService {
       }
       await this.ledger.post(tx, `billing:${order.id}`, 'Bonde billing purchase', [
         {
-          key: walletKey(userId, order.currency),
+          key: external
+            ? systemKey('safe-haven-billing-clearing', order.currency)
+            : walletKey(userId, order.currency),
           currency: order.currency,
           amount: order.amount.negated(),
-          userId,
-          kind: 'WALLET',
+          ...(external ? {} : { userId }),
+          kind: external ? 'EXTERNAL_CLEARING' : 'WALLET',
         },
         {
           key: systemKey('billing-revenue', order.currency),
@@ -218,35 +417,26 @@ export class BillingService {
       ]);
       await this.credits.initialize(tx, userId);
       const periodStart = new Date();
-      const periodEnd = new Date(periodStart);
-      // Calendar-month renewal, clamped at month end (e.g. Jan 31 -> Feb 28).
-      const day = periodEnd.getUTCDate();
-      periodEnd.setUTCDate(1);
-      periodEnd.setUTCMonth(periodEnd.getUTCMonth() + 1);
-      periodEnd.setUTCDate(
-        Math.min(
-          day,
-          new Date(
-            Date.UTC(periodEnd.getUTCFullYear(), periodEnd.getUTCMonth() + 1, 0),
-          ).getUTCDate(),
-        ),
-      );
+      const periodEnd = billingDate(periodStart, order.productId === PREMIUM_ANNUAL.id ? 12 : 1);
+      const creditEnd =
+        order.productId === PREMIUM_ANNUAL.id ? billingDate(periodStart, 1) : periodEnd;
+      const granted = order.productId === PREMIUM_ANNUAL.id ? order.credits / 12 : order.credits;
       if (order.kind === 'PREMIUM') {
         await tx.profile.update({
           where: { id: userId },
           data: {
             cardPlan: 'PREMIUM',
             cardPlanExpiresAt: periodEnd,
-            billingCancelAtPeriodEnd: false,
+            billingCancelAtPeriodEnd: !!external,
           },
         });
         await tx.aiCreditAccount.update({
           where: { userId },
           data: {
-            planRemaining: order.credits,
-            planGranted: order.credits,
+            planRemaining: granted,
+            planGranted: granted,
             planUsed: 0,
-            periodEnd,
+            periodEnd: creditEnd,
           },
         });
       } else {
@@ -260,8 +450,8 @@ export class BillingService {
         userId,
         order.kind === 'PREMIUM' ? 'PLAN' : 'PURCHASED',
         `billing:${order.id}`,
-        order.credits,
-        order.kind === 'PREMIUM' ? periodEnd : null,
+        order.kind === 'PREMIUM' ? granted : order.credits,
+        order.kind === 'PREMIUM' ? creditEnd : null,
       );
       await this.credits.project(tx, userId);
       const transactionId = randomUUID();
@@ -287,16 +477,12 @@ export class BillingService {
                 : 'AI_CREDIT_PURCHASE',
             serviceProvider: 'BONDE',
             merchant: 'BONDE',
-            package:
-              order.productId === PREMIUM_MONTHLY.id
-                ? PREMIUM_MONTHLY.name
-                : (CREDIT_PACKS.find((pack) => pack.id === order.productId)?.name ??
-                  order.productId),
+            package: billingProduct(order.productId)?.name ?? order.productId,
             plan: 'Premium',
-            billingFrequency: 'Monthly',
+            billingFrequency: order.productId === PREMIUM_ANNUAL.id ? 'Annual' : 'Monthly',
             creditsPurchased: String(order.credits),
             packagePrice: order.amount.toFixed(2),
-            paymentMethod: 'BONDE Wallet',
+            paymentMethod: external ? 'Safe Haven bank transfer' : 'BONDE Wallet',
             ...(order.kind === 'PREMIUM'
               ? {
                   nextBillingDate: periodEnd.toISOString(),
@@ -323,14 +509,26 @@ export class BillingService {
       });
       const saved = await tx.billingOrder.update({
         where: { id },
-        data: { status: 'SUCCESS', transactionId, failureReason: null },
+        data: {
+          status: 'SUCCESS',
+          transactionId,
+          failureReason: null,
+          paidAt: periodStart,
+          periodEnd: order.kind === 'PREMIUM' ? periodEnd : null,
+          ...(external ? { providerTransactionId: external.id } : {}),
+        },
       });
+      // Schedule the future deadline before commit: a queue outage rolls back
+      // entitlements and the ledger; a verified external payment remains recoverable.
+      if (order.kind === 'PREMIUM' && this.jobs?.enabled)
+        await this.jobs.schedule('billing', creditEnd);
       return this.view(saved);
     });
   }
   /** Trusted renewal job: only a successfully paid, consented monthly order is a mandate. */
   async renewDue() {
     if (!this.config.get('profileHub', { infer: true }).billingEnabled) return;
+    await this.releaseAnnualCredits();
     const due = await this.prisma.profile.findMany({
       where: {
         cardPlan: 'PREMIUM',
@@ -343,11 +541,18 @@ export class BillingService {
     for (const profile of due) {
       if (!profile.cardPlanExpiresAt) continue;
       const paid = await this.prisma.billingOrder.findFirst({
-        where: { userId: profile.id, kind: 'PREMIUM', status: 'SUCCESS', paymentMethod: 'WALLET' },
+        where: { userId: profile.id, kind: 'PREMIUM', status: 'SUCCESS' },
         orderBy: { createdAt: 'desc' },
       });
-      // Manually granted or legacy Premium never authorizes a wallet debit.
+      // Manually granted or hosted-checkout Premium never authorizes a wallet debit.
       if (!paid) continue;
+      if (paid.paymentMethod !== 'WALLET') {
+        await this.prisma.profile.updateMany({
+          where: { id: profile.id, cardPlanExpiresAt: profile.cardPlanExpiresAt },
+          data: { billingCancelAtPeriodEnd: true },
+        });
+        continue;
+      }
       if (!this.currentOffer(paid)) {
         // An old recurring mandate does not authorize a smaller allowance at the same price.
         // Guard the due date so a concurrent new subscription cannot be cancelled here.
@@ -418,6 +623,10 @@ export class BillingService {
       const order = await tx.billingOrder.findFirst({ where: { id, userId } });
       if (!order) throw new NotFoundException('Purchase not found');
       if (order.status !== 'PENDING') return this.view(order);
+      if (order.checkoutStartedAt)
+        throw new ConflictException(
+          'Check secure checkout status before cancelling this purchase.',
+        );
       return this.view(
         await tx.billingOrder.update({ where: { id }, data: { status: 'CANCELLED' } }),
       );
@@ -438,16 +647,13 @@ export class BillingService {
     amount: Prisma.Decimal;
     currency: string;
   }) {
-    const product =
-      order.productId === PREMIUM_MONTHLY.id
-        ? PREMIUM_MONTHLY
-        : CREDIT_PACKS.find((pack) => pack.id === order.productId);
+    const product = billingProduct(order.productId);
     return (
       !!product &&
       order.credits === product.credits &&
       order.amount.equals(product.amount) &&
       order.currency === product.currency &&
-      order.kind === (order.productId === PREMIUM_MONTHLY.id ? 'PREMIUM' : 'CREDITS')
+      order.kind === (isPremiumProduct(order.productId) ? 'PREMIUM' : 'CREDITS')
     );
   }
   private assertCurrentOffer(order: Parameters<BillingService['currentOffer']>[0]) {
@@ -472,10 +678,7 @@ export class BillingService {
     return {
       ...order,
       amount: order.amount.toFixed(2),
-      productName:
-        order.productId === PREMIUM_MONTHLY.id
-          ? PREMIUM_MONTHLY.name
-          : (CREDIT_PACKS.find((pack) => pack.id === order.productId)?.name ?? order.productId),
+      productName: billingProduct(order.productId)?.name ?? order.productId,
     };
   }
 }

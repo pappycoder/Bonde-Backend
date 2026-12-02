@@ -621,7 +621,7 @@ model CardProvider {
 /// Virtual or physical card. `cardNumberEncrypted` (and, for provider-issued
 /// cards, `cardCvvEncrypted`) is AES-256-GCM encrypted; `cardNumberLast4` is
 /// plaintext for display. `issuer` discriminates locally generated cards
-/// (`bonde`) from provider-issued cards (`flutterwave`); `balance` is the
+/// (`bonde`) from provider-issued cards (`sudo`); `balance` is the
 /// funded-balance cache on issued cards (provider authoritative), and
 /// `totalSpent` is synced from provider card transactions.
 model Card {
@@ -1099,6 +1099,7 @@ model Chat {
 
   user         Profile       @relation(fields: [userId], references: [id], onDelete: Cascade)
   messages     Message[]
+  files        ChatFile[]
   transactions Transaction[]
 
   @@index([userId])
@@ -1115,9 +1116,30 @@ model Message {
 
   chat                  Chat                   @relation(fields: [chatId], references: [id], onDelete: Cascade)
   subscriptionReminders SubscriptionReminder[]
+  files                 ChatFile[]
 
   @@index([chatId, createdAt])
   @@map("messages")
+}
+
+model ChatFile {
+  id                     String    @id @db.Uuid
+  chatId                 String    @map("chat_id") @db.Uuid
+  messageId              String?   @map("message_id") @db.Uuid
+  name                   String    @db.VarChar(128)
+  path                   String    @unique @db.VarChar(512)
+  contentType            String    @map("content_type") @db.VarChar(80)
+  size                   Int
+  ready                  Boolean   @default(false)
+  transcript             String?
+  transcriptionStartedAt DateTime? @map("transcription_started_at")
+  createdAt              DateTime  @default(now()) @map("created_at")
+  chat                   Chat      @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  message                Message?  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([chatId, messageId])
+  @@index([messageId, createdAt])
+  @@map("chat_files")
 }
 
 // ---------------------------------------------------------------------------
@@ -1138,31 +1160,38 @@ model AiCreditAccount {
 
   user Profile @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  @@index([periodEnd])
   @@map("ai_credit_accounts")
 }
 
 /// Retry identity is permanent. Only a confirmed settlement grants entitlements.
 model BillingOrder {
-  id             String   @id @db.Uuid
-  userId         String   @map("user_id") @db.Uuid
-  idempotencyKey String   @map("idempotency_key") @db.VarChar(64)
-  kind           String   @db.VarChar(20)
-  productId      String   @map("product_id") @db.VarChar(40)
-  amount         Decimal  @db.Decimal(15, 2)
-  currency       String   @default("NGN") @db.VarChar(3)
-  credits        Int      @default(0)
-  status         String   @default("PENDING") @db.VarChar(16)
-  paymentMethod  String   @map("payment_method") @db.VarChar(16)
-  cardId         String?  @map("card_id") @db.Uuid
-  transactionId  String?  @unique @map("transaction_id") @db.Uuid
-  failureReason  String?  @map("failure_reason") @db.VarChar(255)
-  createdAt      DateTime @default(now()) @map("created_at")
-  updatedAt      DateTime @updatedAt @map("updated_at")
+  id                    String    @id @db.Uuid
+  userId                String    @map("user_id") @db.Uuid
+  idempotencyKey        String    @map("idempotency_key") @db.VarChar(64)
+  kind                  String    @db.VarChar(20)
+  productId             String    @map("product_id") @db.VarChar(40)
+  amount                Decimal   @db.Decimal(15, 2)
+  currency              String    @default("NGN") @db.VarChar(3)
+  credits               Int       @default(0)
+  status                String    @default("PENDING") @db.VarChar(16)
+  paymentMethod         String    @map("payment_method") @db.VarChar(16)
+  cardId                String?   @map("card_id") @db.Uuid
+  transactionId         String?   @unique @map("transaction_id") @db.Uuid
+  failureReason         String?   @map("failure_reason") @db.VarChar(255)
+  checkoutUrl           String?   @map("checkout_url")
+  checkoutStartedAt     DateTime? @map("checkout_started_at")
+  providerTransactionId String?   @unique @map("provider_transaction_id") @db.VarChar(80)
+  paidAt                DateTime? @map("paid_at")
+  periodEnd             DateTime? @map("period_end")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
 
   user Profile @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, idempotencyKey])
   @@index([userId, createdAt])
+  @@index([productId, status, periodEnd])
   @@map("billing_orders")
 }
 
@@ -1267,13 +1296,11 @@ model Broadcast {
 // Models — Payment Provider Integration
 // ---------------------------------------------------------------------------
 
-/// Per-user Flutterwave virtual account used to receive wallet deposits.
-/// `isPermanent` (static) VAs require the customer's BVN/NIN; until the app
-/// collects one, only dynamic (expiring) VAs are provisioned.
+/// Historical deposit accounts retained for audit. Live banking uses FinanceCustomer.
 model VirtualAccount {
   id                String               @id @db.Uuid
   userId            String               @unique @map("user_id") @db.Uuid
-  provider          String               @default("flutterwave") @db.VarChar(50)
+  provider          String               @db.VarChar(50)
   providerReference String               @map("provider_reference") @db.VarChar(255)
   txRef             String               @unique @map("tx_ref") @db.VarChar(100)
   accountNumber     String               @map("account_number") @db.VarChar(20)

@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 
 export const sections = ['shared', 'preview', 'production'];
 const isolated =
-  /^(BONDE_JOB_MODE|BONDE_QUEUE_REGION|ALLOW_PRODUCTION_SANDBOX|DATABASE_URL|DIRECT_URL|SUPABASE_.*|REDIS_URL|AUTH_TOKEN_SECRET|CARD_ENCRYPTION_KEY|MFA_ENCRYPTION_KEY|KYC_HASH_SECRET|FINANCE_.*|SUDO_.*|SAFE_HAVEN_.*|FLUTTERWAVE_.*|FIREBASE_.*|NEXT_PUBLIC_.*API_URL|API_URL|SOCKET_URL|APP_ENV|PUBLIC_URL|ADMIN_APP_URL|CORS_ORIGINS)$/;
+  /^(BONDE_JOB_MODE|BONDE_QUEUE_REGION|ALLOW_PRODUCTION_SANDBOX|DATABASE_URL|DIRECT_URL|SUPABASE_.*|REDIS_URL|AUTH_TOKEN_SECRET|CARD_ENCRYPTION_KEY|MFA_ENCRYPTION_KEY|KYC_HASH_SECRET|FINANCE_.*|SUDO_.*|SAFE_HAVEN_.*|FIREBASE_.*|NEXT_PUBLIC_.*API_URL|API_URL|SOCKET_URL|APP_ENV|PUBLIC_URL|ADMIN_APP_URL|CORS_ORIGINS)$/;
 const reserved = /^(BONDE_TARGET$|VERCEL(?:_|$)|GITHUB_|NX_|TURBO_|CI$|PATH$|HOME$|NODE_OPTIONS$)/;
 const mobileKeys = new Set(['API_URL', 'SUPABASE_URL', 'SOCKET_URL', 'APP_ENV']);
 const forbiddenPublic =
@@ -100,9 +100,7 @@ export function validateDeployment(manifest, target) {
       productionSandbox &&
       (vars.FINANCE_ENVIRONMENT !== 'sandbox' ||
         vars.SUDO_BASE_URL !== 'https://api.sandbox.sudo.cards' ||
-        vars.SAFE_HAVEN_BASE_URL !== 'https://api.sandbox.safehavenmfb.com' ||
-        (nonempty(vars.FLUTTERWAVE_SECRET_KEY) &&
-          !vars.FLUTTERWAVE_SECRET_KEY.startsWith('FLWSECK_TEST-')))
+        vars.SAFE_HAVEN_BASE_URL !== 'https://api.sandbox.safehavenmfb.com')
     )
       throw new Error(
         'Production sandbox exception requires explicit sandbox provider configuration',
