@@ -10,6 +10,22 @@ import { LedgerService } from './ledger.service.js';
 const dec = (value: string) => new Prisma.Decimal(value);
 
 describe('live money boundaries', () => {
+  it('allows bank lookup without a card programme but rejects unsafe provider configuration', () => {
+    const banking = {
+      enabled: true,
+      environment: 'sandbox',
+      safeHavenBaseUrl: 'https://api.sandbox.safehavenmfb.com',
+      safeHavenClientId: 'client',
+      safeHavenIssuer: 'issuer',
+      safeHavenPrivateKey: 'private-key',
+    };
+    const capabilities = (overrides = {}) =>
+      new FinanceCapabilities({ get: () => ({ ...banking, ...overrides }) } as never);
+    expect(() => capabilities().assertBanking()).not.toThrow();
+    expect(() => capabilities({ enabled: false }).assertBanking()).toThrow();
+    expect(() => capabilities({ safeHavenPrivateKey: '' }).assertBanking()).toThrow();
+    expect(() => capabilities({ environment: 'production' }).assertBanking()).toThrow();
+  });
   it('rejects imprecise, negative, non-finite and out-of-range input', () => {
     for (const value of ['1.001', '-1', 'NaN', 'Infinity', '1e3', '1000000000000', '0'])
       expect(() => amountOf(value)).toThrow();

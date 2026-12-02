@@ -1,4 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { QueueJobs } from '../../common/jobs/queue-jobs.service.js';
 import { ConfigService } from '@nestjs/config';
 import type { AppConfig } from '../../config/configuration.js';
 import { randomUUID } from 'node:crypto';
@@ -11,6 +12,7 @@ export class AiUsageService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService<AppConfig, true>,
+    @Optional() private readonly jobs?: QueueJobs,
   ) {}
 
   async fetch(
@@ -20,6 +22,7 @@ export class AiUsageService {
     init: RequestInit,
   ) {
     if (!this.config.get('aiMonitoring', { infer: true }).enabled) return fetch(url, init);
+    await this.jobs?.kick('monitoring');
     const started = Date.now();
     const id = randomUUID();
     // Persist intent before leaving the server. A killed process leaves a visible

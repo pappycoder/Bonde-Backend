@@ -22,7 +22,7 @@ function setup() {
     prisma,
     service: new BankAccountsService(
       client as never,
-      { assertCurrency: vi.fn() } as never,
+      { assertBanking: vi.fn() } as never,
       prisma as never,
     ),
   };

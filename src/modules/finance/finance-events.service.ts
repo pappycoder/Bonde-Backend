@@ -1,11 +1,12 @@
 import { FinancePolicy } from './finance-policy.service.js';
 import { FinanceRetirement } from './finance-retirement.service.js';
 import { projectAllocationReturn } from './finance-projections.js';
-import type { Card } from '@prisma/client';
+import type { Card, FinanceInbox } from '@prisma/client';
 import { budgetAlertTitles } from './card-policy.js';
 import { ConfigService } from '@nestjs/config';
 import type { AppConfig } from '../../config/configuration.js';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional, ServiceUnavailableException } from '@nestjs/common';
+import { QueueJobs } from '../../common/jobs/queue-jobs.service.js';
 import { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../../prisma/prisma.service.js';
@@ -25,15 +26,17 @@ export class FinanceEvents {
     private readonly config: ConfigService<AppConfig, true>,
     private readonly policy: FinancePolicy,
     private readonly retirement: FinanceRetirement,
+    @Optional() private readonly jobs?: QueueJobs,
   ) {}
   async receive(
     provider: string,
     eventType: string,
     id: string,
     extra: Record<string, string> = {},
+    processNow = false,
   ) {
     // Persist references only: provider payloads may contain identities, OTPs or sensitive card data.
-    await this.prisma.financeInbox.upsert({
+    const event = await this.prisma.financeInbox.upsert({
       where: {
         provider_reference: {
           provider,
@@ -49,6 +52,19 @@ export class FinanceEvents {
       },
       update: {},
     });
+    // Await work inside the callback request; never rely on work continuing
+    // after a serverless response. Keep the inbox for interruption recovery.
+    if (processNow && ['RECEIVED', 'RETRY'].includes(event.status)) {
+      // Keep the transfer reference durable even if queue publishing is down.
+      // A failed publish returns an error before acknowledging the callback.
+      await this.jobs?.kick('finance');
+      await this.processEvent(event, true);
+      const current = await this.prisma.financeInbox.findUniqueOrThrow({
+        where: { id: event.id },
+      });
+      if (current.status === 'RETRY')
+        throw new ServiceUnavailableException('Provider event requires retry');
+    }
     return { received: true };
   }
   async run() {
@@ -58,24 +74,33 @@ export class FinanceEvents {
       take: 25,
     });
     for (const event of events) {
-      try {
-        const ref = event.payload as Record<string, string>;
-        if (event.provider === 'safe-haven')
-          await this.bankEvent(event.id, event.eventType, ref.id, ref.sessionId);
-        else await this.sudoEvent(event.id, event.eventType, ref.id);
-      } catch (error) {
-        await this.prisma.financeInbox.update({
-          where: { id: event.id },
-          data: {
-            status: error instanceof ProviderError && error.definitive ? 'REVIEW' : 'RETRY',
-            errorCode: 'PROVIDER_OR_RECONCILIATION_REQUIRED',
-          },
-        });
-      }
+      await this.processEvent(event);
     }
     return { events: events.length };
   }
-  private async bankEvent(inboxId: string, type: string, id: string, sessionId?: string) {
+  private async processEvent(event: FinanceInbox, processFollowUps = false) {
+    try {
+      const ref = event.payload as Record<string, string>;
+      if (event.provider === 'safe-haven')
+        await this.bankEvent(event.id, event.eventType, ref.id, ref.sessionId, processFollowUps);
+      else await this.sudoEvent(event.id, event.eventType, ref.id);
+    } catch (error) {
+      await this.prisma.financeInbox.update({
+        where: { id: event.id },
+        data: {
+          status: error instanceof ProviderError && error.definitive ? 'REVIEW' : 'RETRY',
+          errorCode: 'PROVIDER_OR_RECONCILIATION_REQUIRED',
+        },
+      });
+    }
+  }
+  private async bankEvent(
+    inboxId: string,
+    type: string,
+    id: string,
+    sessionId?: string,
+    processFollowUps = false,
+  ) {
     if (!sessionId) throw new ProviderError(true, 400);
     const data = object(await this.safe.call('/transfers/tqs', 'POST', { sessionId }));
     if (data._id !== id || data.sessionId !== sessionId) throw new ProviderError(true, 400);
@@ -138,6 +163,14 @@ export class FinanceEvents {
         }
         await tx.financeInbox.update({ where: { id: inboxId }, data: { status: 'PROCESSED' } });
       });
+      if (processFollowUps) {
+        const sweep = await this.prisma.financeOperation.findUnique({
+          where: {
+            userId_idempotencyKey: { userId: customer.userId, idempotencyKey: `sweep:${id}` },
+          },
+        });
+        if (sweep?.status === 'QUEUED') await this.worker.process(sweep.id);
+      }
     } else if (type === 'account.debit') {
       const op = await this.prisma.financeOperation.findFirst({
         where: { id: string(data.paymentReference), kind: { in: ['WITHDRAW', 'SWEEP'] } },

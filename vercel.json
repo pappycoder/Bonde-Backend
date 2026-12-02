@@ -1,7 +1,17 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": "pnpm build",
+  "outputDirectory": "public",
   "git": {
     "deploymentEnabled": false
+  },
+  "functions": {
+    "api/backend.mjs": { "maxDuration": 300 },
+    "api/jobs.mjs": {
+      "maxDuration": 300,
+      "experimentalTriggers": [{ "type": "queue/v2beta", "topic": "bonde-jobs" }]
+    }
   },
   "headers": [
     {
@@ -18,6 +28,10 @@
     {
       "source": "/",
       "destination": "/index.html"
+    },
+    {
+      "source": "/api/:__bondeRoute*",
+      "destination": "/api/backend"
     }
   ]
 }

@@ -43,6 +43,8 @@ export async function runJobs(base, token, request = fetch) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (process.env.BONDE_JOB_MODE === 'queue')
+    throw new Error('Queue mode is enabled; stop the polling runner and use Vercel Queues');
   const base = workerOrigin(process.env.FINANCE_API_URL);
   const token = process.env.FINANCE_JOB_TOKEN;
   if (!token) throw new Error('FINANCE_JOB_TOKEN is required');
