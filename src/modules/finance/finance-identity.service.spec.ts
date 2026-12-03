@@ -117,6 +117,25 @@ describe('Safe Haven bank onboarding without separate SMS verification', () => {
       expect(f.safe.call).not.toHaveBeenCalled();
     },
   );
+  it.each([400, 422, 401, 403, 402, 0, 500, 502])(
+    'maps identity provider status %s to a safe actionable response without provisioning',
+    async (status) => {
+      const f = fixture();
+      f.safe.call.mockRejectedValueOnce(new ProviderError(status >= 400 && status < 500, status));
+      try {
+        await f.service.initiate(userId, identity);
+        expect.fail('Expected identity initiation to fail');
+      } catch (error) {
+        const failure = error as { getStatus(): number; message: string };
+        expect(failure.getStatus()).toBe([400, 422].includes(status) ? 400 : 503);
+        expect(failure.message).not.toContain(identity.identityNumber);
+        expect(failure.message).not.toBe('Internal Server Error');
+      }
+      expect(f.prisma.financeCustomer.updateMany).not.toHaveBeenCalled();
+      expect(f.sudo.call).not.toHaveBeenCalled();
+      expect(f.state.customer?.bankStatus).toBe('PENDING');
+    },
+  );
   it('validates OTP before provisioning and retains separate phone verification', async () => {
     const f = fixture();
     await f.service.initiate(userId, identity);
