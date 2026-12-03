@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -18,6 +19,7 @@ import type {
 
 @Injectable()
 export class FinanceIdentityService {
+  private readonly logger = new Logger(FinanceIdentityService.name);
   constructor(
     private readonly prisma: PrismaService,
     private readonly safe: SafeHavenClient,
@@ -49,15 +51,40 @@ export class FinanceIdentityService {
     });
     if (existing?.bankStatus === 'READY' || existing?.bankStatus === 'PROCESSING')
       throw new ConflictException('Bank setup is already complete or processing');
-    const data = object(
-      await this.safe.call('/identity/v2', 'POST', {
-        type: dto.identityType,
-        number: dto.identityNumber,
-        debitAccountNumber: this.config.get('finance').treasuryAccountNumber,
-        async: false,
-      }),
-    );
-    const identityId = string(data._id);
+    let identityId: string;
+    try {
+      const data = object(
+        await this.safe.call('/identity/v2', 'POST', {
+          type: dto.identityType,
+          number: dto.identityNumber,
+          debitAccountNumber: this.config.get('finance').treasuryAccountNumber,
+          async: false,
+        }),
+      );
+      identityId = string(data._id);
+    } catch (error) {
+      if (!(error instanceof ProviderError)) throw error;
+      // Never log the identity number, OTP, provider payload or credentials.
+      this.logger.warn({ operation: 'bank-identity-initiate', providerStatus: error.status });
+      if ([400, 422].includes(error.status)) {
+        throw new BadRequestException(
+          'Safe Haven could not start identity verification. Check your BVN or NIN details and try again. If they are correct, contact support.',
+        );
+      }
+      if (error.status === 402) {
+        throw new ServiceUnavailableException(
+          'Banking verification is temporarily unavailable. Please contact support to check the verification account funding.',
+        );
+      }
+      if ([401, 403].includes(error.status)) {
+        throw new ServiceUnavailableException(
+          'Banking verification is temporarily unavailable. Please contact support to check provider access.',
+        );
+      }
+      throw new ServiceUnavailableException(
+        'Safe Haven verification is temporarily unavailable. Please try again later.',
+      );
+    }
     const saved = await this.prisma.financeCustomer.updateMany({
       where: { userId, bankStatus: 'PENDING', identityRef: existing.identityRef },
       data: { identityRef: identityId, identityHash: this.bankChallenge(dto, profile) },
