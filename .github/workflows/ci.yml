@@ -199,7 +199,9 @@ jobs:
 
   deploy:
     name: Deploy checked commit
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref_name == 'staging' || github.ref_name == 'main')
+    # Manual Vercel releases remain the default. Enable only after CI credentials
+    # have verified access to this backend project.
+    if: vars.VERCEL_AUTO_DEPLOY == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref_name == 'staging' || github.ref_name == 'main')
     needs: [check]
     runs-on: ubuntu-latest
     permissions:

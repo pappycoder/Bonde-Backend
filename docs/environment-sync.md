@@ -164,3 +164,12 @@ or values. Even identical values are written as separate Preview and Production 
 so a later branch deployment cannot modify the other target. Existing shared records
 still require an explicit split before a single-target sync. Staging alias smoke checks
 use authenticated Vercel requests and retain deployment protection.
+
+## Manual and automatic releases
+
+Merging to `main` or `staging` always runs the backend quality gate. Vercel deployment
+is a separate opt-in job: set the GitHub repository variable `VERCEL_AUTO_DEPLOY=true`
+only after both GitHub environments have valid project-scoped deployment credentials.
+With this variable absent or false, deploy the checked commit manually using the
+existing build, migration, smoke-check, promotion and queue-seeding procedure.
+This variable belongs to GitHub Actions, not the application environment manifest.
