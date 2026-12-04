@@ -3,13 +3,14 @@ import { FinanceRetirement } from './finance-retirement.service.js';
 import { FinancePolicy } from './finance-policy.service.js';
 import { projectAllocationReturn } from './finance-projections.js';
 import { Injectable } from '@nestjs/common';
+import { PaystackClient, fromKobo, toKobo, paystackWithdrawalFee } from './paystack.client.js';
 import { ConfigService } from '@nestjs/config';
 import { Prisma, type FinanceOperation } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import type { AppConfig } from '../../config/configuration.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { LedgerService, type Posting } from './ledger.service.js';
-import { SafeHavenClient, SudoClient, object, string, ProviderError } from './providers.js';
+import { SudoClient, object, string, ProviderError } from './providers.js';
 import { FinanceCapabilities } from './finance-capabilities.service.js';
 import { cardKey, holdKey, systemKey, walletKey } from './finance.types.js';
 import type { FinanceCommandDto } from './finance.dto.js';
@@ -20,7 +21,7 @@ export class FinanceWorker {
     private readonly prisma: PrismaService,
     private readonly ledger: LedgerService,
     private readonly sudo: SudoClient,
-    private readonly safe: SafeHavenClient,
+    private readonly paystack: PaystackClient,
     private readonly config: ConfigService<AppConfig, true>,
     private readonly capabilities: FinanceCapabilities,
     private readonly retirement: FinanceRetirement,
@@ -59,16 +60,16 @@ export class FinanceWorker {
     if (!claim.count) return;
     const op = await this.prisma.financeOperation.findUniqueOrThrow({ where: { id } });
     try {
+      if (await this.quarantineRetiredBankOperation(op)) return;
       if (op.kind === 'RETIRE') await this.retirement.process(op);
       else if (op.kind === 'ISSUE') await this.issue(op);
-      else if (op.kind === 'SWEEP') await this.sweep(op);
       else if (op.kind === 'WITHDRAW') await this.withdraw(op);
       else if (['PAUSE', 'RESUME', 'CANCEL'].includes(op.kind)) await this.lifecycle(op);
     } catch (error) {
       if (error instanceof ProviderError && error.definitive) await this.fail(op);
       else
         await this.prisma.financeOperation.updateMany({
-          where: { id, status: 'PROCESSING' },
+          where: { id, status: { in: ['PROCESSING', 'PENDING'] } },
           data: { status: 'UNKNOWN', leaseUntil: null },
         });
     }
@@ -215,32 +216,92 @@ export class FinanceWorker {
     });
   }
   private async withdraw(op: FinanceOperation) {
+    if (object(op.request).bankingProvider !== 'paystack') throw new ProviderError(false, 409);
+    return this.withdrawPaystack(op);
+  }
+  private async withdrawPaystack(op: FinanceOperation) {
+    if (!this.paystack) throw new ProviderError(false, 503);
     const command = op.request as unknown as FinanceCommandDto;
-    let resolved: Record<string, unknown>;
-    try {
-      resolved = object(await this.safe.resolve(command.bankCode!, command.accountNumber!));
-    } catch {
+    const resolved = object(await this.paystack.resolve(command.bankCode!, command.accountNumber!));
+    if (
+      resolved.account_name !== command.accountName ||
+      resolved.account_number !== command.accountNumber
+    )
       throw new ProviderError(true, 400);
-    }
-    if (resolved.accountName !== command.accountName) throw new ProviderError(true, 400);
-    const treasury = this.treasuryFor(op);
+    const recipient = object(
+      await this.paystack.call('/transferrecipient', 'POST', {
+        type: 'nuban',
+        name: command.accountName,
+        account_number: command.accountNumber,
+        bank_code: command.bankCode,
+        currency: 'NGN',
+      }),
+    );
+    const code = string(recipient.recipient_code);
+    // Save the intended recipient before the money-moving POST. A timeout is reconciled by op.id.
+    await this.prisma.financeOperation.update({
+      where: { id: op.id },
+      data: { result: { recipientCode: code } },
+    });
     const transfer = object(
-      await this.safe.call('/transfers', 'POST', {
-        nameEnquiryReference: string(resolved.sessionId),
-        debitAccountNumber: treasury,
-        beneficiaryBankCode: command.bankCode,
-        beneficiaryAccountNumber: command.accountNumber,
-        amount: Number(op.amount),
-        paymentReference: op.id,
-        narration: 'Bonde wallet withdrawal',
-        saveBeneficiary: false,
+      await this.paystack.call('/transfer', 'POST', {
+        source: 'balance',
+        amount: toKobo(op.amount),
+        currency: 'NGN',
+        recipient: code,
+        reference: op.id,
+        reason: 'Bonde wallet withdrawal',
       }),
     );
     await this.prisma.financeOperation.update({
       where: { id: op.id },
-      data: { providerReference: string(transfer.sessionId), status: 'PENDING', leaseUntil: null },
+      data: {
+        providerReference: string(transfer.transfer_code),
+        status: 'PENDING',
+        leaseUntil: null,
+      },
     });
-    await this.settleWithdrawal(op, transfer);
+    await this.reconcilePaystackWithdrawal(op.id);
+  }
+  async reconcilePaystackWithdrawal(id: string) {
+    const op = await this.prisma.financeOperation.findUnique({ where: { id } });
+    if (
+      !op ||
+      op.kind !== 'WITHDRAW' ||
+      object(op.request).bankingProvider !== 'paystack' ||
+      !this.paystack
+    )
+      return;
+    const d = object(await this.paystack.call(`/transfer/verify/${encodeURIComponent(op.id)}`));
+    const command = op.request as unknown as FinanceCommandDto;
+    const recipient = object(d.recipient),
+      details = object(recipient.details);
+    if (
+      d.reference !== op.id ||
+      d.domain !== this.paystack.domain ||
+      d.currency !== 'NGN' ||
+      d.source !== 'balance' ||
+      !fromKobo(d.amount).equals(op.amount) ||
+      recipient.recipient_code !== object(op.result).recipientCode ||
+      details.account_number !== command.accountNumber ||
+      details.bank_code !== command.bankCode
+    )
+      throw new ProviderError(false, 409);
+    if (!['success', 'failed', 'reversed'].includes(String(d.status))) return;
+    const fee =
+      d.fee === undefined
+        ? paystackWithdrawalFee(op.amount.toString())
+        : fromKobo(d.fee).toFixed(2);
+    await this.settleWithdrawal(op, {
+      debitAccountNumber: this.treasuryFor(op),
+      creditAccountNumber: command.accountNumber,
+      destinationInstitutionCode: command.bankCode,
+      paymentReference: op.id,
+      amount: op.amount.toString(),
+      status: d.status === 'failed' ? 'Failed' : 'Completed',
+      isReversed: d.status === 'reversed',
+      fees: fee,
+    });
   }
   async settleWithdrawal(op: FinanceOperation, data: Record<string, unknown>) {
     const command = op.request as unknown as FinanceCommandDto;
@@ -275,7 +336,12 @@ export class FinanceWorker {
         this.posting(op, holdKey(op.id, op.currency), op.amount.add(op.fee).negated(), 'HOLD'),
         this.posting(
           op,
-          systemKey('bank-clearing', op.currency),
+          systemKey(
+            object(op.request).bankingProvider === 'paystack'
+              ? 'paystack-clearing'
+              : 'bank-clearing',
+            op.currency,
+          ),
           op.amount.add(actualFee),
           'CLEARING',
           false,
@@ -298,11 +364,14 @@ export class FinanceWorker {
       if (actualFee.gt(op.fee))
         await tx.financeInbox.upsert({
           where: {
-            provider_reference: { provider: 'safe-haven', reference: `fee-variance:${op.id}` },
+            provider_reference: {
+              provider: 'paystack',
+              reference: `fee-variance:${op.id}`,
+            },
           },
           create: {
             id: randomUUID(),
-            provider: 'safe-haven',
+            provider: 'paystack',
             reference: `fee-variance:${op.id}`,
             eventType: 'fee.variance',
             status: 'REVIEW',
@@ -321,6 +390,7 @@ export class FinanceWorker {
           status: 'SUCCEEDED',
           leaseUntil: null,
           result: {
+            ...object(current.result ?? {}),
             providerFee: actualFee.toFixed(2),
             customerFee: Prisma.Decimal.min(actualFee, op.fee).toFixed(2),
           },
@@ -333,11 +403,8 @@ export class FinanceWorker {
       await tx.$executeRaw`UPDATE transactions SET metadata=jsonb_set(COALESCE(metadata,'{}'::jsonb),'{fee}',to_jsonb(${chargedFee}::text)) WHERE id=${op.id}::uuid`;
     });
   }
-  private treasuryFor(op: FinanceOperation) {
-    const saved = object(op.request).treasuryAccountNumber;
-    return typeof saved === 'string' && saved
-      ? saved
-      : this.config.get('finance').treasuryAccountNumber;
+  private treasuryFor(_op: FinanceOperation) {
+    return 'paystack:balance';
   }
   private async withdrawalNotice(
     tx: Prisma.TransactionClient,
@@ -366,7 +433,7 @@ export class FinanceWorker {
     await this.ledger.post(tx, `payout-reversal:${op.id}`, 'Bank payout reversed', [
       this.posting(
         op,
-        systemKey('bank-clearing', op.currency),
+        systemKey('paystack-clearing', op.currency),
         op.amount.negated(),
         'CLEARING',
         false,
@@ -499,60 +566,6 @@ export class FinanceWorker {
       await tx.transaction.updateMany({ where: { id: op.id }, data: { status: 'SUCCESS' } });
     });
   }
-  private async sweep(op: FinanceOperation) {
-    const c = this.config.get('finance');
-    const source = string((op.request as Record<string, unknown>).sourceAccountNumber);
-    const treasury = this.treasuryFor(op);
-    const bankCode = (op.request as Record<string, unknown>).bankCode ?? c.safeHavenBankCode;
-    const enquiry = object(await this.safe.resolve(String(bankCode), treasury));
-    const data = object(
-      await this.safe.call('/transfers', 'POST', {
-        nameEnquiryReference: string(enquiry.sessionId),
-        debitAccountNumber: source,
-        beneficiaryBankCode: bankCode,
-        beneficiaryAccountNumber: treasury,
-        amount: Number(op.amount),
-        paymentReference: op.id,
-        narration: 'Bonde treasury sweep',
-        saveBeneficiary: false,
-      }),
-    );
-    await this.prisma.financeOperation.update({
-      where: { id: op.id },
-      data: { providerReference: string(data.sessionId), status: 'PENDING', leaseUntil: null },
-    });
-    await this.settleSweep(op, data);
-  }
-  async settleSweep(op: FinanceOperation, data: Record<string, unknown>) {
-    const request = object(op.request);
-    if (
-      data.paymentReference !== op.id ||
-      String(data.amount) !== op.amount.toString() ||
-      data.debitAccountNumber !== request.sourceAccountNumber ||
-      data.creditAccountNumber !== this.treasuryFor(op) ||
-      data.destinationInstitutionCode !==
-        (request.bankCode ?? this.config.get('finance').safeHavenBankCode)
-    )
-      throw new ProviderError(false, 400);
-    const status =
-      data.isReversed === true
-        ? 'REVERSED'
-        : data.status === 'Completed'
-          ? 'SUCCEEDED'
-          : data.status === 'Failed' || data.status === 'Canceled'
-            ? 'FAILED'
-            : 'PENDING';
-    await this.prisma.financeOperation.updateMany({
-      where: {
-        id: op.id,
-        ...(status === 'REVERSED'
-          ? {}
-          : { status: { notIn: ['SUCCEEDED', 'REVERSED', 'FAILED'] } }),
-      },
-      data: { status, leaseUntil: null },
-    });
-    // A sweep moves existing assets. It never produces a second customer credit.
-  }
   private async discover(op: FinanceOperation) {
     if (op.kind === 'ISSUE') {
       const customer = await this.prisma.financeCustomer.findUniqueOrThrow({
@@ -577,40 +590,29 @@ export class FinanceWorker {
         if (matches.length > 1 || data.length < 100) return;
       }
     }
-    if (op.kind === 'WITHDRAW' || op.kind === 'SWEEP') {
-      const accounts = await this.safe.call('/accounts?isSubAccount=false&page=0&limit=100');
-      if (!Array.isArray(accounts)) return;
-      const number =
-        op.kind === 'SWEEP'
-          ? string((op.request as Record<string, unknown>).sourceAccountNumber)
-          : this.treasuryFor(op);
-      let account = accounts.map(object).find((a) => a.accountNumber === number);
-      if (!account && op.kind === 'SWEEP') {
-        const customer = await this.prisma.financeCustomer.findUnique({
-          where: { userId: op.userId },
-        });
-        if (customer?.bankAccountId) account = { _id: customer.bankAccountId };
-      }
-      if (!account) return;
-      for (let page = 0; page < 10; page++) {
-        const data = await this.safe.call(
-          `/transfers?accountId=${encodeURIComponent(string(account._id))}&page=${page}&limit=100&fromDate=${encodeURIComponent(op.createdAt.toISOString())}`,
-        );
-        if (!Array.isArray(data)) return;
-        const matches = data.map(object).filter((transfer) => transfer.paymentReference === op.id);
-        if (matches.length === 1) {
-          const id = string(matches[0].sessionId);
-          await this.prisma.financeOperation.update({
-            where: { id: op.id },
-            data: { providerReference: id },
-          });
-          return { ...op, providerReference: id };
-        }
-        if (matches.length > 1 || data.length < 100) return;
-      }
-    }
+  }
+  private async quarantineRetiredBankOperation(op: FinanceOperation) {
+    if (
+      op.kind !== 'SWEEP' &&
+      !(op.kind === 'WITHDRAW' && object(op.request).bankingProvider !== 'paystack')
+    )
+      return false;
+    await this.prisma.financeOperation.updateMany({
+      where: { id: op.id, status: { in: ['QUEUED', 'PROCESSING', 'UNKNOWN', 'PENDING'] } },
+      data: {
+        status: 'REVIEW',
+        leaseUntil: null,
+        result: { reason: 'RETIRED_PROVIDER_REQUIRES_RECONCILIATION' },
+      },
+    });
+    return true;
   }
   private async reconcile(original: FinanceOperation) {
+    if (await this.quarantineRetiredBankOperation(original)) return;
+    if (original.kind === 'WITHDRAW' && object(original.request).bankingProvider === 'paystack') {
+      await this.reconcilePaystackWithdrawal(original.id);
+      return;
+    }
     if (original.kind === 'RETIRE') {
       const claim = await this.prisma.financeOperation.updateMany({
         where: { id: original.id, status: { in: ['UNKNOWN', 'PENDING'] } },
@@ -632,16 +634,6 @@ export class FinanceWorker {
       await this.finishIssue(
         op,
         object(await this.sudo.call(`/cards/${encodeURIComponent(op.providerReference)}`)),
-      );
-    if (op.kind === 'SWEEP' && op.providerReference)
-      await this.settleSweep(
-        op,
-        object(await this.safe.call('/transfers/tqs', 'POST', { sessionId: op.providerReference })),
-      );
-    if (op.kind === 'WITHDRAW' && op.providerReference)
-      await this.settleWithdrawal(
-        op,
-        object(await this.safe.call('/transfers/tqs', 'POST', { sessionId: op.providerReference })),
       );
     if (['PAUSE', 'RESUME', 'CANCEL'].includes(op.kind) && op.cardId) {
       const card = await this.prisma.card.findUniqueOrThrow({ where: { id: op.cardId } });

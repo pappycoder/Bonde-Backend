@@ -8,6 +8,12 @@ export class AccountsService {
     const account = await this.prisma.account.findUnique({ where: { userId } });
     if (!account) throw new NotFoundException('Account not found');
     const customer = await this.prisma.financeCustomer.findUnique({ where: { userId } });
-    return { ...account, accountNumber: customer?.bankAccountNumber ?? '' };
+    return {
+      ...account,
+      accountNumber:
+        customer?.bankingProvider === 'paystack' && customer.bankStatus === 'READY'
+          ? (customer.bankAccountNumber ?? '')
+          : '',
+    };
   }
 }

@@ -814,6 +814,9 @@ model FinanceCapture {
 
 model FinanceCustomer {
   userId            String   @id @map("user_id") @db.Uuid
+  bankingProvider   String   @default("paystack") @map("banking_provider")
+  paystackCustomerCode String? @unique @map("paystack_customer_code")
+  bankName          String?  @map("bank_name")
   sudoId            String?  @unique @map("sudo_id")
   bankAccountId     String?  @unique @map("bank_account_id")
   bankAccountNumber String?  @unique @map("bank_account_number")
@@ -1179,6 +1182,7 @@ model BillingOrder {
   cardId                String?   @map("card_id") @db.Uuid
   transactionId         String?   @unique @map("transaction_id") @db.Uuid
   failureReason         String?   @map("failure_reason") @db.VarChar(255)
+  checkoutProvider      String    @default("paystack") @map("checkout_provider")
   checkoutUrl           String?   @map("checkout_url")
   checkoutStartedAt     DateTime? @map("checkout_started_at")
   providerTransactionId String?   @unique @map("provider_transaction_id") @db.VarChar(80)

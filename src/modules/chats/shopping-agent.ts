@@ -123,12 +123,7 @@ export class ShoppingAgent extends ChatAgent {
     input: Parameters<ChatAgent['reply']>[0],
   ): Promise<AssistantReplyDto & { chargeable: boolean; usage: Prisma.InputJsonValue }> {
     const c = this.config.get('shopping', { infer: true });
-    if (
-      !c.aiEnabled ||
-      !c.openaiKey ||
-      !c.model ||
-      (this.config.get('nodeEnv') === 'production' && !c.pricingApproved)
-    )
+    if (!c.aiEnabled || !c.openaiKey || !c.model)
       throw new ServiceUnavailableException(
         'Bonde’s shopping assistant is not available yet. No AI credit was charged.',
       );

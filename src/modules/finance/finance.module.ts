@@ -1,6 +1,8 @@
+import { PaystackClient } from './paystack.client.js';
+import { PaystackBanking } from './paystack-banking.service.js';
 import { ServicePurchases } from './service-purchases.service.js';
 import { ServicePurchasesController } from './service-purchases.controller.js';
-import { SafeHavenVasClient } from './safe-haven-vas.client.js';
+import { ServiceProviderClient } from './service-provider.client.js';
 import { FinancePolicy } from './finance-policy.service.js';
 import { FinanceRetirement } from './finance-retirement.service.js';
 import { FinanceMerchants } from './finance-merchants.service.js';
@@ -21,7 +23,7 @@ import {
 } from './finance.controller.js';
 import { FinanceService } from './finance.service.js';
 import { LedgerService } from './ledger.service.js';
-import { SafeHavenClient, SudoClient } from './providers.js';
+import { SudoClient } from './providers.js';
 
 @Global()
 @Module({
@@ -33,8 +35,10 @@ import { SafeHavenClient, SudoClient } from './providers.js';
     AdminFinanceController,
   ],
   providers: [
+    PaystackClient,
+    PaystackBanking,
     ServicePurchases,
-    SafeHavenVasClient,
+    ServiceProviderClient,
     FinancePolicy,
     FinanceRetirement,
     FinanceMerchants,
@@ -47,10 +51,12 @@ import { SafeHavenClient, SudoClient } from './providers.js';
     FinanceWorker,
     FinanceAuthorizations,
     FinanceEvents,
-    SafeHavenClient,
     SudoClient,
   ],
   exports: [
+    PaystackClient,
+    PaystackBanking,
+    FinanceEvents,
     ServicePurchases,
     FinancePolicy,
     FinanceRetirement,
@@ -58,7 +64,6 @@ import { SafeHavenClient, SudoClient } from './providers.js';
     LedgerService,
     FinanceService,
     FinanceCapabilities,
-    SafeHavenClient,
     SudoClient,
   ],
 })

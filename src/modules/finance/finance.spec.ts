@@ -14,16 +14,13 @@ describe('live money boundaries', () => {
     const banking = {
       enabled: true,
       environment: 'sandbox',
-      safeHavenBaseUrl: 'https://api.sandbox.safehavenmfb.com',
-      safeHavenClientId: 'client',
-      safeHavenIssuer: 'issuer',
-      safeHavenPrivateKey: 'private-key',
+      paystackSecretKey: 'sk_test_fixture',
+      paystackPreferredBank: 'test-bank',
     };
     const capabilities = (overrides = {}) =>
       new FinanceCapabilities({ get: () => ({ ...banking, ...overrides }) } as never);
     expect(() => capabilities().assertBanking()).not.toThrow();
     expect(() => capabilities({ enabled: false }).assertBanking()).toThrow();
-    expect(() => capabilities({ safeHavenPrivateKey: '' }).assertBanking()).toThrow();
     expect(() => capabilities({ environment: 'production' }).assertBanking()).toThrow();
   });
   it('rejects imprecise, negative, non-finite and out-of-range input', () => {
@@ -47,7 +44,6 @@ describe('live money boundaries', () => {
     const config = {
       get: () => ({
         enabled: true,
-        usdEnabled: true,
         ngnEnabled: true,
         environment: 'production',
         sudoBaseUrl: 'https://api.sandbox.sudo.cards',
@@ -216,12 +212,12 @@ describe('worker crash recovery', () => {
   it('does not send a second provider request when an operation was already claimed', async () => {
     const prisma = { financeOperation: { updateMany: vi.fn(async () => ({ count: 0 })) } };
     const sudo = { call: vi.fn() },
-      safe = { call: vi.fn() };
+      paystack = { call: vi.fn() };
     const worker = new FinanceWorker(
       prisma as never,
       {} as never,
       sudo as never,
-      safe as never,
+      paystack as never,
       {} as never,
       {} as never,
 
@@ -230,14 +226,52 @@ describe('worker crash recovery', () => {
     );
     await worker.process('already-running');
     expect(sudo.call).not.toHaveBeenCalled();
-    expect(safe.call).not.toHaveBeenCalled();
+    expect(paystack.call).not.toHaveBeenCalled();
+  });
+  it('quarantines retired withdrawals without contacting a provider or releasing funds', async () => {
+    const prisma = {
+      financeOperation: {
+        updateMany: vi.fn(async () => ({ count: 1 })),
+        findUniqueOrThrow: vi.fn(async () => ({ id: 'retired', kind: 'WITHDRAW', request: {} })),
+      },
+      $transaction: vi.fn(),
+    };
+    const paystack = { call: vi.fn(), resolve: vi.fn() };
+    const worker = new FinanceWorker(
+      prisma as never,
+      {} as never,
+      {} as never,
+      paystack as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    await worker.process('retired');
+    expect(prisma.financeOperation.updateMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: {
+          status: 'REVIEW',
+          leaseUntil: null,
+          result: { reason: 'RETIRED_PROVIDER_REQUIRES_RECONCILIATION' },
+        },
+      }),
+    );
+    expect(paystack.call).not.toHaveBeenCalled();
+    expect(paystack.resolve).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
   });
   it('keeps an uncertain operation reserved and does not issue a refund', async () => {
     const op = {
       id: 'o',
       kind: 'WITHDRAW',
       status: 'PROCESSING',
-      request: { bankCode: 'bank', accountNumber: '1234567890', accountName: 'User' },
+      request: {
+        bankingProvider: 'paystack',
+        bankCode: 'bank',
+        accountNumber: '1234567890',
+        accountName: 'User',
+      },
       amount: dec('10'),
       fee: dec('0'),
     };
@@ -248,8 +282,10 @@ describe('worker crash recovery', () => {
       },
       $transaction: vi.fn(),
     };
-    const safe = {
-      resolve: vi.fn(async () => ({ sessionId: 'session', accountName: 'User' })),
+    const paystack = {
+      resolve: vi.fn(async () => {
+        throw new Error('network timeout');
+      }),
       call: vi.fn(async () => {
         throw new Error('network timeout');
       }),
@@ -258,8 +294,8 @@ describe('worker crash recovery', () => {
       prisma as never,
       {} as never,
       {} as never,
-      safe as never,
-      { get: () => ({ treasuryAccountNumber: 'treasury' }) } as never,
+      paystack as never,
+      {} as never,
       {} as never,
 
       {} as never,

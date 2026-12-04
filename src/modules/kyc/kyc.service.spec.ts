@@ -1,14 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { KycService } from './kyc.service.js';
-describe('Safe Haven identity status', () => {
-  const setup = (bankStatus: string, provider = 'safe-haven') =>
+describe('Paystack identity status', () => {
+  const setup = (bankStatus: string, provider = 'paystack') =>
     new KycService({
       financeCustomer: {
-        findUnique: async () => ({ bankStatus, identityHash: 'current-identity' }),
+        findUnique: async () => ({
+          bankStatus,
+          bankingProvider: 'paystack',
+          identityRef: 'current-challenge',
+        }),
       },
       kycVerification: {
         findUnique: async () => ({
           provider,
+          status: 'VERIFIED',
+          providerRef: { bankIdentityId: 'current-challenge' },
           bvnHash: 'current-identity',
           bvnVerifiedAt: new Date(),
           ninHash: 'old-other-identity',

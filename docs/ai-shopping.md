@@ -3,6 +3,7 @@
 For provider token usage, per-user credit balances, funding estimates and admin
 email alerts, see [Admin AI monitoring](ai-monitoring.md).
 
+
 ## Enablement
 
 Use a coordinated cutover: pause billing/chat writes, retire old backend instances,
@@ -15,9 +16,11 @@ credit entitlement is discarded. Existing credit balances are backfilled under
 an owner row lock on first use; their `ledgerInitialized` marker prevents a second
 welcome grant. Run `pnpm prisma:generate` when building.
 
-AI is disabled by default. For real AI replies set `AI_SHOPPING_ENABLED=true`
-and `OPENAI_API_KEY`. The model defaults to `gpt-6-luna` with reasoning `none`;
-`OPENAI_SHOPPING_MODEL` is an optional override. No OpenAI SDK dependency is needed.
+AI shopping and usage monitoring are enabled in code. Configure `OPENAI_API_KEY`
+for real AI replies; missing credentials still return unavailable without charging a credit.
+The model defaults to `gpt-6-luna` with reasoning `none`;
+The shopping model is fixed in code; there is no shopping-model env override.
+No OpenAI SDK dependency is needed.
 
 Brave is the separate web search engine for current product links. It is not
 needed for model replies or data/TV plans. For live product discovery set
@@ -28,12 +31,14 @@ the AI explains the limitation and can still clarify requests or use other tools
 Search links are filtered against the allowlist; snippets never verify prices or
 stock. Goods use official merchant checkout in the app browser; there is no merchant ordering API.
 
-In production, `AI_PRICING_APPROVED=true` remains required after reviewing measured
-model/search costs and the commercial catalog. One successful chargeable assistant reply costs one credit, even if
+Production has no separate pricing-approval activation flag. Review measured
+model/search costs and the commercial catalog as part of releasing pricing changes.
+One successful chargeable assistant reply costs one credit, even if
 it uses several model calls. Usage counters record actual calls and tokens.
 
 See [advanced environment settings](environment-advanced.md) for overrides and
 production controls. `.env.example` contains only the starter setup.
+
 
 ## Nigerian merchant coverage
 
@@ -106,6 +111,7 @@ Chowdeck's public ordering page requires a delivery location and did not expose
 qualifying item metadata. It needs a separate location-aware ordering integration
 and verified item handoff. Neither platform is enabled by adding a hostname.
 
+
 ## Product search reuse and checkout
 
 Before enabling live product discovery, confirm permission to retain API data for
@@ -147,41 +153,7 @@ reply credit even when no new Brave request is needed.
 Physical goods retain `OFFICIAL_LINK` checkout: the mobile **View item in merchant browser**
 button opens the individual product page inside the app. The buyer confirms final price, stock, delivery
 and payment there. Search/cache tools never place orders or debit a wallet. Data/TV
-purchases continue through Safe Haven's separate quote approval and passcode flow.
 
-## Explicit live smoke test
-
-To test only OpenAI clarification, live Brave product discovery and Redis reuse:
-
-```bash
-pnpm smoke:shopping --products-only
-```
-
-This mode needs the OpenAI key, Brave key, merchant hostnames and Redis. It disables
-service tools and does not require Safe Haven credentials or a phone number.
-
-To also test Safe Haven sandbox plans and quotes:
-
-```bash
-pnpm smoke:shopping --phone=08012345678 --service=mtn-data
-```
-
-Start Redis first (`docker compose up -d redis`). Use a Nigerian test number and
-your own sandbox credentials. `--service` is optional;
-the first available data network is used by default. This opt-in command makes paid
-OpenAI and Brave calls, then reads real Safe Haven sandbox plans and prepares quotes.
-It checks that repeating the exact product search hits real Redis without another
-Brave request, retaining the same IDs and timestamps. It exercises the actual
-agent, search and quote services with memory-only evidence
-and quote persistence; it does not connect to the application database or charge
-Bonde credits. Normal unit/e2e tests never call live providers.
-
-The script rejects production Safe Haven configuration, blocks purchase/provider
-money endpoints, and starts no workers. It reports per-check success/failure,
-latency, model calls, token counts and search counts, without printing credentials
-or phone numbers. Missing configuration fails before any provider call. A zero-result
-search or unavailable sandbox plan is reported as a failed check, not fabricated.
-This provider smoke test complements the DB-backed credit/hold/ownership e2e suites.
 
 ## AI credit allowances
 
@@ -217,6 +189,7 @@ contexts and provider rates can change this estimate. No free-provider subsidy o
 Brave caching savings are assumed. Measure actual usage and all operating costs
 before approving production pricing.
 
+
 ## Credit and turn contract
 
 `GET /api/billing/summary` adds `credits.spendable`, `reserved`, `canChat`,
@@ -244,61 +217,12 @@ responses do not. The final reserved reply finishes even if its plan period ends
 new requests must reserve other valid credits. Viewing history, receipts, approved
 purchases, direct catalog APIs, reminders, and buying credits remain available.
 
-## Safe Haven sandbox and money lifecycle
-
-Use the existing Safe Haven OAuth credentials (`SAFE_HAVEN_CLIENT_ID`,
-`SAFE_HAVEN_ISSUER`, `SAFE_HAVEN_PRIVATE_KEY`). Set `SERVICE_PURCHASES_ENABLED=true`
-and keep `FINANCE_ENVIRONMENT=sandbox` for plans, verification and quotes. Defaults
-use `https://api.sandbox.safehavenmfb.com`. No VTpass credentials are needed.
-
-Services/categories are discovered from `/vas/services` and their category endpoints.
-Only available DSTV, GOTV, STARTIMES, MTN, GLO, AIRTEL and ETISALAT/9mobile categories
-are mapped to Bonde's existing service IDs. Fixed-price products provide the native
-bundle codes and prices. Unsupported, missing and variable-price products are not
-replaced with samples. Cable accounts use `/vas/verify`; data numbers receive only
-format validation, never a claim of provider-verified identity.
-
-Quotes persist provider/environment/category/bundle identity in their immutable
-fingerprint. The existing five-minute quote and two-minute passcode-proof windows,
-owner checks, one-time proof consumption and wallet holds remain. Changed native
-identifiers, prices or verified beneficiaries require a fresh quote.
-
-Purchase submission additionally requires `FINANCE_TREASURY_ACCOUNT_NUMBER`.
-The adapter checks its NGN supplier liquidity before reserving customer funds;
-treasury liquidity is never credited to customer wallets. A worker submits once
-with its persisted `externalReference`, then queries `/vas/transaction/{reference}`.
-Restart recovery only requeries, never reposts an uncertain order. Authenticated
-lookup evidence must match reference, amount, beneficiary and category to settle.
-Unknown outcomes retain holds; failed vends still debited by the supplier await a
-confirmed reversal before returning customer funds. Polling needs no additional
-callback credential. The retired VTpass callback route is no longer registered.
-
-Production requires the production environment/base URL plus existing
-`FINANCE_ENABLED`, `FINANCE_FEES_VERIFIED`, `FINANCE_TREASURY_VERIFIED` and
-`FINANCE_JOB_TOKEN` controls. This change does not enable any production purchases.
-Validate provider fees and treasury debit/reversal behaviour before setting them.
-
-### Guarded VTpass cutover
-
-Pause every service writer and keep the old release/credentials available.
-Resolve every nonterminal VTpass order using the old worker and authenticated
-requery. Do not manually release uncertain holds. The new migration takes table
-locks and refuses to proceed while any nonterminal old order exists.
-
-After it passes, deploy all new writers together. Existing quotes/orders are tagged
-`VTPASS`; historical order environments, receipts and ledger entries are preserved.
-Unused old quotes expire and cannot be executed with Safe Haven. Old receipts can
-still be viewed; renewal requires choosing a current provider plan if its old code
-is unavailable. New orders are explicitly tagged `SAFE_HAVEN`, and workers only
-process their own provider/environment. Remove VTpass variables and dashboard
-callback configuration only after successful cutover. Never roll an old writer back
-onto a database containing new Safe Haven orders.
 
 ## Jobs, reminders, and operations
 
 Long-lived processes run lease cleanup, queued AI work, reconciliation, and
 reminders periodically. Serverless deployments must schedule `POST
-/api/shopping/jobs` using `Authorization: Bearer <FINANCE_JOB_TOKEN>` at least
+/api/shopping/jobs` using `Authorization: Bearer <BONDE_JOBS_AUTH_TOKEN>` at least
 every minute. An accepted turn is saved before its immediate best-effort execution;
 the queued worker recovers it if the process exits. An interrupted RUNNING attempt
 expires and can be retried without double settlement.
@@ -315,6 +239,7 @@ are delivered once through the in-app notification feed and link to the owned
 purchase. Opening renewal requests a fresh quote and always requires fresh
 approval/passcode. Scheduling or sending a reminder never authorizes payment and
 does not claim to cancel an underlying third-party subscription.
+
 
 ## Subscription checkout assistance
 
@@ -390,24 +315,7 @@ Deploy the updated mobile catalogue together with this backend expansion. Older
 two-service mobile builds reject cards for the new service IDs; the updated
 client continues to render existing Netflix/Spotify messages and reminders.
 
-## Verification
 
-- `pnpm check` with local Postgres and Redis; never point DB tests at runtime data.
-- `test/ai-shopping.e2e-spec.ts` covers real row-lock concurrency, expiry, final
-  credits, retries, stale attempts, ownership, and admission errors.
-- `test/service-purchases.e2e-spec.ts` covers ledger holds, duplicate orders,
-  uncertain outcomes, requery, changed quotes/beneficiaries, and free reminders.
-- Unit tests cover bounded tools, unknown offers/tools, merchant URL boundaries,
-  deadlines, response codes, and callback trust boundaries.
-- Flutter chat tests cover credit blocking/recovery and rendering compatibility.
+## Provider availability
 
-Provider references:
-https://developers.openai.com/api/docs/models/gpt-6-luna
-https://developers.openai.com/api/docs/guides/function-calling
-https://api-dashboard.search.brave.com/app/documentation/web-search
-https://safehavenmfb.readme.io/reference/vas-transactions
-https://safehavenmfb.readme.io/reference/get-services
-https://safehavenmfb.readme.io/reference/get-category-products
-https://safehavenmfb.readme.io/reference/buy-a-data-bundle
-https://safehavenmfb.readme.io/reference/purchase-a-cable-tv-subscription
-https://safehavenmfb.readme.io/reference/get-vas-transaction
+Data and TV vending is disabled until a replacement supplier is configured. The product-only smoke test remains available: `pnpm smoke:shopping -- --products-only`. Banking and card funding use [Paystack + Sudo](paystack-sudo.md). Historical service receipts remain readable.

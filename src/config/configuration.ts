@@ -1,4 +1,4 @@
-import { parseCardProgrammes } from '../modules/finance/card-programmes.js';
+import { JOB_MODE, QUEUE_REGION } from '../common/jobs/job-defaults.js';
 import type { FinanceConfig } from '../modules/finance/finance.config.js';
 import { queueGeneration, type QueueGeneration } from '../common/jobs/queue-generation.js';
 /**
@@ -13,7 +13,6 @@ export interface AppConfig {
   aiMonitoring: { enabled: boolean };
   shopping: {
     aiEnabled: boolean;
-    pricingApproved: boolean;
     openaiKey: string;
     model: string;
     transcriptionModel: string;
@@ -101,17 +100,16 @@ export interface AppConfig {
 
 export default (): AppConfig => ({
   jobs: {
-    mode: process.env.BONDE_JOB_MODE === 'queue' ? 'queue' : 'polling',
-    region: process.env.BONDE_QUEUE_REGION || 'iad1',
+    mode: JOB_MODE,
+    region: QUEUE_REGION,
     generation: queueGeneration(process.env),
   },
-  aiMonitoring: { enabled: process.env.AI_USAGE_MONITORING_ENABLED === 'true' },
+  aiMonitoring: { enabled: true },
   shopping: {
-    aiEnabled: process.env.AI_SHOPPING_ENABLED === 'true',
-    pricingApproved: process.env.AI_PRICING_APPROVED === 'true',
+    aiEnabled: true,
     openaiKey: process.env.OPENAI_API_KEY ?? '',
-    model: process.env.OPENAI_SHOPPING_MODEL || 'gpt-6-luna',
-    transcriptionModel: process.env.OPENAI_TRANSCRIPTION_MODEL || 'gpt-transcribe',
+    model: 'gpt-6-luna',
+    transcriptionModel: 'gpt-transcribe',
     braveEnabled:
       !!process.env.BRAVE_SEARCH_API_KEY?.trim() && !!process.env.SHOPPING_MERCHANT_HOSTS?.trim(),
     braveKey: process.env.BRAVE_SEARCH_API_KEY ?? '',
@@ -119,48 +117,38 @@ export default (): AppConfig => ({
       .split(',')
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean),
-    servicesEnabled: process.env.SERVICE_PURCHASES_ENABLED === 'true',
-    serviceFee: process.env.SERVICE_PURCHASE_FEE ?? '0.00',
+    // No service-vending supplier is configured after provider retirement.
+    servicesEnabled: false,
+    serviceFee: '0.00',
   },
   finance: {
-    environment: process.env.FINANCE_ENVIRONMENT === 'production' ? 'production' : 'sandbox',
-    enabled: process.env.FINANCE_ENABLED === 'true',
-    ngnEnabled: process.env.FINANCE_NGN_ENABLED === 'true',
-    usdEnabled: process.env.FINANCE_USD_ENABLED === 'true',
-    feesVerified: process.env.FINANCE_FEES_VERIFIED === 'true',
-    treasuryVerified: process.env.FINANCE_TREASURY_VERIFIED === 'true',
+    bankingProvider: 'paystack',
+    paystackSecretKey: process.env.PAYSTACK_SECRET_KEY ?? '',
+    paystackWebhookSigningSecret: process.env.PAYSTACK_WEBHOOK_SIGNING_SECRET ?? '',
+    paystackPreferredBank: process.env.PAYSTACK_DVA_PREFERRED_BANK ?? 'test-bank',
+    paystackApproved: process.env.PAYSTACK_WALLET_CARD_FUNDING_APPROVED === 'true',
+    paystackDepositFeeBearer:
+      process.env.PAYSTACK_WALLET_DEPOSIT_FEE_BEARER === 'customer' ? 'customer' : 'business',
+    environment: process.env.BONDE_PAYMENTS_ENVIRONMENT === 'production' ? 'production' : 'sandbox',
+    enabled: process.env.BONDE_PAYMENTS_ENABLED === 'true',
+    ngnEnabled: true,
+    feesVerified: process.env.BONDE_PAYMENTS_FEES_VERIFIED === 'true',
+    treasuryVerified: process.env.BONDE_PAYMENTS_LIQUIDITY_VERIFIED === 'true',
     sudoBaseUrl: process.env.SUDO_BASE_URL ?? 'https://api.sandbox.sudo.cards',
     sudoKey: process.env.SUDO_API_KEY ?? '',
     sudoBusinessId: process.env.SUDO_BUSINESS_ID ?? '',
-    sudoWebhookToken: process.env.SUDO_WEBHOOK_TOKEN ?? '',
-    safeHavenBaseUrl: process.env.SAFE_HAVEN_BASE_URL ?? 'https://api.sandbox.safehavenmfb.com',
-    safeHavenClientId: process.env.SAFE_HAVEN_CLIENT_ID ?? '',
-    safeHavenIssuer: process.env.SAFE_HAVEN_ISSUER ?? '',
-    safeHavenPrivateKey: process.env.SAFE_HAVEN_PRIVATE_KEY ?? '',
-    safeHavenWebhookToken: process.env.SAFE_HAVEN_WEBHOOK_TOKEN ?? '',
-    safeHavenBankCode: process.env.SAFE_HAVEN_BANK_CODE ?? '',
-    treasuryAccountNumber: process.env.FINANCE_TREASURY_ACCOUNT_NUMBER ?? '',
-    ngnFundingSourceId: process.env.SUDO_NGN_FUNDING_SOURCE_ID ?? '',
-    usdFundingSourceId: process.env.SUDO_USD_FUNDING_SOURCE_ID ?? '',
-    ngnSettlementId: process.env.SUDO_NGN_SETTLEMENT_ID ?? '',
-    usdSettlementId: process.env.SUDO_USD_SETTLEMENT_ID ?? '',
-    ngnCardProgrammes: parseCardProgrammes(process.env.SUDO_NGN_CARD_PROGRAMMES),
-    ngnBrand: process.env.SUDO_NGN_BRAND ?? 'Verve',
-    usdBrand: process.env.SUDO_USD_BRAND ?? 'MasterCard',
-    ngnIssueFee: process.env.SUDO_NGN_ISSUE_FEE ?? '0.00',
-    usdIssueFee: process.env.SUDO_USD_ISSUE_FEE ?? '0.00',
-    withdrawalFee: process.env.SAFE_HAVEN_WITHDRAWAL_FEE ?? '0.00',
-    incomingFeeBearer:
-      process.env.SAFE_HAVEN_INCOMING_FEE_BEARER === 'sender'
-        ? 'sender'
-        : process.env.SAFE_HAVEN_INCOMING_FEE_BEARER === 'recipient'
-          ? 'recipient'
-          : 'unknown',
-    jobToken: process.env.FINANCE_JOB_TOKEN ?? '',
+    sudoWebhookToken: process.env.SUDO_WEBHOOK_AUTH_TOKEN ?? '',
+    ngnFundingSourceId: process.env.SUDO_NGN_CARD_FUNDING_SOURCE_ID ?? '',
+    usdFundingSourceId: process.env.SUDO_USD_CARD_FUNDING_SOURCE_ID ?? '',
+    ngnSettlementId: process.env.SUDO_NGN_SETTLEMENT_ACCOUNT_ID ?? '',
+    usdSettlementId: process.env.SUDO_USD_SETTLEMENT_ACCOUNT_ID ?? '',
+    ngnIssueFee: process.env.SUDO_NGN_CARD_ISSUANCE_FEE ?? '0.00',
+    usdIssueFee: process.env.SUDO_USD_CARD_ISSUANCE_FEE ?? '0.00',
+    jobToken: process.env.BONDE_JOBS_AUTH_TOKEN ?? '',
   },
   nodeEnv: process.env.NODE_ENV ?? 'development',
   profileHub: {
-    billingEnabled: (process.env.PROFILE_BILLING_ENABLED ?? 'true').toLowerCase() === 'true',
+    billingEnabled: true,
     termsUrl: process.env.TERMS_URL || 'https://www.usebonde.com',
     privacyUrl: process.env.PRIVACY_URL || 'https://www.usebonde.com',
     subscriptionTermsUrl: process.env.SUBSCRIPTION_TERMS_URL || 'https://www.usebonde.com',
@@ -191,7 +179,7 @@ export default (): AppConfig => ({
   throttle: {
     ttl: Number(process.env.THROTTLE_TTL ?? 60_000),
     limit: Number(process.env.THROTTLE_LIMIT ?? 100),
-    blockDuration: Number(process.env.THROTTLE_BLOCK_DURATION ?? 0),
+    blockDuration: Number(process.env.THROTTLE_BLOCK_DURATION ?? 60_000),
     strict: {
       ttl: Number(process.env.THROTTLE_STRICT_TTL ?? 60_000),
       limit: Number(process.env.THROTTLE_STRICT_LIMIT ?? 5),
@@ -225,7 +213,7 @@ export default (): AppConfig => ({
     fcmProjectId: process.env.FIREBASE_PROJECT_ID,
   },
   passcode: {
-    maxAttempts: Number(process.env.PASSCODE_MAX_ATTEMPTS ?? 5),
-    lockMinutes: Number(process.env.PASSCODE_LOCK_MINUTES ?? 15),
+    maxAttempts: 5,
+    lockMinutes: 15,
   },
 });

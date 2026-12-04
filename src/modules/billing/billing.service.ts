@@ -25,7 +25,8 @@ import {
   WELCOME_CREDITS,
 } from './billing.catalog.js';
 import { AiCreditsService } from './ai-credits.service.js';
-import { SafeHavenCheckout, type VerifiedPayment } from './safe-haven-checkout.service.js';
+import { PaystackCheckout } from './paystack-checkout.service.js';
+import type { VerifiedPayment } from './paystack-checkout.service.js';
 import { BillingOrderDto } from './billing.dto.js';
 import { QueueJobs } from '../../common/jobs/queue-jobs.service.js';
 
@@ -38,9 +39,17 @@ export class BillingService {
     private readonly ledger: LedgerService,
     private readonly capabilities: FinanceCapabilities,
     private readonly credits: AiCreditsService,
-    private readonly hosted?: SafeHavenCheckout,
+    @Optional() private readonly paystack?: PaystackCheckout,
     @Optional() private readonly jobs?: QueueJobs,
   ) {}
+  private selectedCheckout() {
+    return this.paystack;
+  }
+  private orderCheckout(order: { checkoutProvider?: string }) {
+    if (order.checkoutProvider !== 'paystack')
+      throw new ConflictException('Historical payment requires support reconciliation');
+    return this.paystack;
+  }
   catalog() {
     const settings = this.config.get('profileHub', { infer: true });
     return {
@@ -50,11 +59,12 @@ export class BillingService {
       annual: PREMIUM_ANNUAL,
       billingEnabled:
         settings.billingEnabled &&
-        (this.capabilities.view().currencies.NGN.enabled || !!this.hosted?.enabled()),
+        (this.capabilities.view().currencies.NGN.enabled || !!this.selectedCheckout()?.enabled()),
+      bankTransferProvider: 'paystack',
       methods: {
         wallet: settings.billingEnabled && this.capabilities.view().currencies.NGN.enabled,
         card: false,
-        bankTransfer: settings.billingEnabled && !!this.hosted?.enabled(),
+        bankTransfer: settings.billingEnabled && !!this.selectedCheckout()?.enabled(),
       },
       legal: {
         terms: settings.termsUrl,
@@ -133,6 +143,7 @@ export class BillingService {
           data: {
             status: 'PENDING',
             paymentMethod: dto.paymentMethod,
+            checkoutProvider: 'paystack',
             cardId: dto.cardId ?? null,
             failureReason: null,
           },
@@ -149,6 +160,7 @@ export class BillingService {
           amount: product.amount,
           credits: product.credits,
           paymentMethod: dto.paymentMethod,
+          checkoutProvider: 'paystack',
           cardId: dto.cardId,
         },
       });
@@ -161,15 +173,22 @@ export class BillingService {
     return this.view(order);
   }
   private async startCheckout(userId: string, id: string) {
-    if (!this.hosted?.enabled())
-      throw new ServiceUnavailableException('Secure bank-transfer checkout is not configured.');
+    const saved = await this.prisma.billingOrder.findFirst({ where: { id, userId } });
+    if (!saved) throw new NotFoundException('Purchase not found');
+    if (saved.status === 'SUCCESS') return this.view(saved);
+    this.orderCheckout(saved);
+    return this.startPaystackCheckout(userId, id);
+  }
+  private async startPaystackCheckout(userId: string, id: string) {
+    if (!this.paystack?.enabled())
+      throw new ServiceUnavailableException('Paystack checkout is not configured');
     const prepared = await this.prisma.$transaction(async (tx) => {
       await this.credits.lock(tx, userId);
       const order = await tx.billingOrder.findFirst({ where: { id, userId } });
       if (!order) throw new NotFoundException('Purchase not found');
-      if (order.status === 'SUCCESS') return { order, profile: null };
+      if (order.status === 'SUCCESS') return { order, start: false };
       if (order.status !== 'PENDING' || order.paymentMethod !== 'BANK_TRANSFER')
-        throw new ConflictException('This purchase cannot start bank-transfer checkout.');
+        throw new ConflictException('Purchase is not payable');
       this.assertCurrentOffer(order);
       const profile = await tx.profile.findUniqueOrThrow({ where: { id: userId } });
       if (order.kind === 'PREMIUM') {
@@ -177,46 +196,64 @@ export class BillingService {
           profile.cardPlan === 'PREMIUM' &&
           (!profile.cardPlanExpiresAt || profile.cardPlanExpiresAt > new Date())
         )
-          throw new ConflictException('Premium is already active.');
-        const another = await tx.billingOrder.findFirst({
-          where: {
-            userId,
-            id: { not: id },
-            kind: 'PREMIUM',
-            status: 'PENDING',
-            checkoutStartedAt: { not: null },
-          },
-        });
-        if (another) throw new ConflictException('Resolve your existing Premium checkout first.');
+          throw new ConflictException('Premium is already active');
+        if (
+          await tx.billingOrder.findFirst({
+            where: {
+              userId,
+              id: { not: id },
+              kind: 'PREMIUM',
+              status: 'PENDING',
+              checkoutStartedAt: { not: null },
+            },
+          })
+        )
+          throw new ConflictException('Resolve your existing Premium checkout first');
       }
-      const checkout = await this.hosted!.checkout(
-        { ...order, amount: order.amount.toFixed(2) },
-        { email: profile.email, name: profile.fullName ?? 'Bonde customer', phone: profile.phone },
-      );
+      if (order.checkoutStartedAt) return { order, start: false };
       const started = await tx.billingOrder.update({
         where: { id },
-        data: { checkoutStartedAt: order.checkoutStartedAt ?? new Date() },
+        data: { checkoutStartedAt: new Date() },
       });
-      return { order: started, profile, checkout };
+      return { order: started, start: true, profile };
     });
-    return {
-      ...this.view(prepared.order),
-      ...(prepared.profile ? { checkout: prepared.checkout } : {}),
-    };
+    if (prepared.order.status === 'SUCCESS') return this.view(prepared.order);
+    if (!prepared.start) {
+      if (prepared.order.checkoutUrl)
+        return {
+          ...this.view(prepared.order),
+          checkout: { provider: 'paystack', authorizationUrl: prepared.order.checkoutUrl },
+        };
+      throw new ConflictException(
+        'Checkout is awaiting confirmation. Check its status before starting another payment.',
+      );
+    }
+    const checkout = await this.paystack.checkout(
+      { ...prepared.order, amount: prepared.order.amount.toFixed(2) },
+      { email: prepared.profile!.email },
+    );
+    await this.prisma.billingOrder.update({
+      where: { id },
+      data: { checkoutUrl: checkout.authorizationUrl },
+    });
+    return { ...this.view(prepared.order), checkout };
   }
   async reconcile(userId: string, id: string) {
     const order = await this.prisma.billingOrder.findFirst({ where: { id, userId } });
     if (!order) throw new NotFoundException('Purchase not found');
     if (order.status === 'SUCCESS') return this.view(order);
-    if (order.paymentMethod !== 'BANK_TRANSFER' || !order.checkoutStartedAt || !this.hosted)
+    if (
+      order.paymentMethod !== 'BANK_TRANSFER' ||
+      !order.checkoutStartedAt ||
+      !this.orderCheckout(order)
+    )
       throw new ConflictException('This purchase has no secure checkout to verify.');
-    const payment = await this.hosted.verify(`bonde-billing-${id}`);
+    const payment = await this.orderCheckout(order)!.verify(`bonde-billing-${id}`);
     if (!payment.successful) return this.view(order);
     this.assertPayment(order, payment);
     return this.settle(userId, id, undefined, payment);
   }
-  async providerEvent(reference: string) {
-    if (!this.hosted) throw new ServiceUnavailableException('Secure checkout unavailable');
+  async providerEvent(reference: string, provider = 'paystack') {
     const id = reference.match(
       /^bonde-billing-([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/,
     )?.[1];
@@ -224,12 +261,13 @@ export class BillingService {
     const order = await this.prisma.billingOrder.findUnique({ where: { id } });
     if (
       !order ||
+      order.checkoutProvider !== provider ||
       order.status !== 'PENDING' ||
       order.paymentMethod !== 'BANK_TRANSFER' ||
       !order.checkoutStartedAt
     )
       return;
-    const payment = await this.hosted.verify(reference);
+    const payment = await this.orderCheckout(order)!.verify(reference);
     if (!payment.successful) return;
     this.assertPayment(order, payment);
     await this.settle(order.userId, id, undefined, payment);
@@ -241,12 +279,13 @@ export class BillingService {
       currency: string;
       paymentMethod: string;
       checkoutStartedAt: Date | null;
+      checkoutProvider?: string;
     },
     payment: VerifiedPayment,
   ) {
     if (
       !payment.successful ||
-      !/^\d{30}$/.test(payment.id) ||
+      !(order.checkoutProvider === 'paystack' && /^paystack:[1-9]\d{0,19}$/.test(payment.id)) ||
       payment.reference !== `bonde-billing-${order.id}` ||
       payment.currency !== order.currency ||
       !/^\d+(\.\d{1,2})?$/.test(payment.amount) ||
@@ -377,7 +416,14 @@ export class BillingService {
       if (!wallet) throw new NotFoundException('Wallet not found');
       if (order.currency !== 'NGN')
         throw new BadRequestException('Wallet currency does not match this purchase.');
-      if (!external) this.capabilities.assertCurrency(currencyOf(order.currency));
+      if (!external) {
+        this.capabilities.assertCurrency(currencyOf(order.currency));
+        if (this.config.get('finance').bankingProvider === 'paystack') {
+          const account = await tx.account.findUnique({ where: { userId } });
+          if (!account?.isActive)
+            throw new ConflictException('Your financial account requires review');
+        }
+      }
       const available = await tx.financeAccount.findUnique({
         where: { key: walletKey(userId, order.currency) },
       });
@@ -401,7 +447,7 @@ export class BillingService {
       await this.ledger.post(tx, `billing:${order.id}`, 'Bonde billing purchase', [
         {
           key: external
-            ? systemKey('safe-haven-billing-clearing', order.currency)
+            ? systemKey('paystack-billing-clearing', order.currency)
             : walletKey(userId, order.currency),
           currency: order.currency,
           amount: order.amount.negated(),
@@ -482,7 +528,7 @@ export class BillingService {
             billingFrequency: order.productId === PREMIUM_ANNUAL.id ? 'Annual' : 'Monthly',
             creditsPurchased: String(order.credits),
             packagePrice: order.amount.toFixed(2),
-            paymentMethod: external ? 'Safe Haven bank transfer' : 'BONDE Wallet',
+            paymentMethod: external ? 'Paystack bank transfer' : 'BONDE Wallet',
             ...(order.kind === 'PREMIUM'
               ? {
                   nextBillingDate: periodEnd.toISOString(),

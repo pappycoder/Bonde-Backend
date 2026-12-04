@@ -7,7 +7,6 @@ import { normalize, validateDeployment } from './env-vercel.mjs';
 
 export function seedQueueDeployment(manifest, target, deployment, kinds, run = spawnSync) {
   const vars = validateDeployment(normalize(manifest), target);
-  if (vars.BONDE_JOB_MODE !== 'queue') return { skipped: true };
   const url = new URL(deployment);
   if (
     url.protocol !== 'https:' ||
@@ -74,7 +73,7 @@ export function seedQueueDeployment(manifest, target, deployment, kinds, run = s
     )
       throw new Error('Activate queues only on the currently published production deployment');
   }
-  const token = vars.FINANCE_JOB_TOKEN;
+  const token = vars.BONDE_JOBS_AUTH_TOKEN;
   if (!token || /[\r\n]/.test(token)) throw new Error('A valid job token is required');
   const dir = mkdtempSync(join(tmpdir(), 'bonde-queue-seed-'));
   try {
@@ -118,15 +117,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const file = option('file', process.env.BONDE_PREPARED_ENV_FILE || '.env.vercel.json');
   const deployment = option('deployment', process.env.BONDE_DEPLOYMENT_URL);
   const selected = option('kinds', undefined);
-  const result = seedQueueDeployment(
+  seedQueueDeployment(
     JSON.parse(readFileSync(file, 'utf8')),
     target,
     deployment,
     selected ? selected.split(',') : undefined,
   );
-  console.log(
-    result.skipped
-      ? 'Queue mode disabled; no queue setup needed.'
-      : `Seeded ${target} queue dispatchers.`,
-  );
+  console.log(`Seeded ${target} queue dispatchers.`);
 }

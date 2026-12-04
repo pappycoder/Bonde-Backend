@@ -1,19 +1,23 @@
+import { PaystackBanking } from './paystack-banking.service.js';
+import { PaystackClient, fromKobo } from './paystack.client.js';
+import { Optional } from '@nestjs/common';
 import { cardProgrammes } from './card-programmes.js';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import type { AppConfig } from '../../config/configuration.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
-import { SafeHavenClient, SudoClient, object, string } from './providers.js';
+import { SudoClient, object, string } from './providers.js';
 
 /** Read provider identities back after a response was lost. Never repeat provisioning POSTs. */
 @Injectable()
 export class FinanceReconciliation {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly safe: SafeHavenClient,
+    private readonly paystack: PaystackClient,
     private readonly sudo: SudoClient,
     private readonly config: ConfigService<AppConfig, true>,
+    @Optional() private readonly paystackBanking?: PaystackBanking,
   ) {}
   async customer(userId: string) {
     const customer = await this.prisma.financeCustomer.findUnique({ where: { userId } });
@@ -42,26 +46,17 @@ export class FinanceReconciliation {
         update.sudoStatus = 'READY';
       }
     }
-    if (customer.bankStatus === 'PROCESSING' && !customer.bankAccountId) {
-      const matches: Record<string, unknown>[] = [];
-      for (let page = 0; page < 10; page++) {
-        const data = await this.safe.call(`/accounts?isSubAccount=true&page=${page}&limit=100`);
-        if (!Array.isArray(data)) break;
-        matches.push(
-          ...data.map(object).filter((row) => row.externalReference === `bonde:${userId}`),
-        );
-        if (data.length < 100) break;
-      }
-      if (matches.length === 1) {
-        update.bankAccountId = string(matches[0]._id);
-        update.bankAccountNumber = string(matches[0].accountNumber);
-        update.bankAccountName = string(matches[0].accountName);
-        update.bankCode = this.config.get('finance').safeHavenBankCode;
-        update.bankStatus = 'READY';
-      }
-    }
+    if (customer.bankingProvider === 'paystack' && this.paystackBanking)
+      await this.paystackBanking.reconcile(userId);
+    const latest =
+      customer.bankingProvider === 'paystack'
+        ? await this.prisma.financeCustomer.findUniqueOrThrow({ where: { userId } })
+        : customer;
     const ready =
-      (customer.sudoId || update.sudoId) && (customer.bankAccountId || update.bankAccountId);
+      (customer.sudoId || update.sudoId) &&
+      latest.bankingProvider === 'paystack' &&
+      latest.bankStatus === 'READY' &&
+      (latest.bankAccountId || update.bankAccountId);
     await this.prisma.financeCustomer.update({
       where: { userId },
       data: { ...update, status: ready ? 'READY' : 'PENDING' },
@@ -110,30 +105,23 @@ export class FinanceReconciliation {
       }
       snapshots.push({ provider: 'sudo', currency, accountId: id, brands: [...brands], available });
     }
-    let treasury: string | null = null;
+    let available: string | null = null;
     try {
-      for (let page = 0; page < 10; page++) {
-        const rows = await this.safe.call(`/accounts?isSubAccount=false&page=${page}&limit=100`);
-        if (!Array.isArray(rows)) break;
-        const account = rows.map(object).find((a) => a.accountNumber === c.treasuryAccountNumber);
-        if (account) {
-          const amount = new Prisma.Decimal(String(account.accountBalance));
-          if (amount.isFinite()) treasury = amount.toFixed(2);
-          break;
-        }
-        if (rows.length < 100) break;
+      const rows = await this.paystack.call('/balance');
+      if (Array.isArray(rows)) {
+        const ngn = rows.map(object).find((r) => r.currency === 'NGN');
+        if (ngn) available = fromKobo(ngn.balance).toFixed(2);
       }
     } catch {
-      /* Missing treasury evidence is visible to the operator. */
+      /* An unavailable balance is surfaced, never invented. */
     }
     snapshots.push({
-      provider: 'safe-haven',
+      provider: 'paystack',
       currency: 'NGN',
-      accountId: c.treasuryAccountNumber,
+      accountId: 'balance',
       brands: [],
-      available: treasury,
+      available,
     });
-    // The linked Safe Haven and Sudo snapshots can represent the same assets. Never add them together.
     return { snapshots, overlapPossible: true };
   }
 }

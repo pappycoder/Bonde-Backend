@@ -39,6 +39,7 @@ describe('RedisThrottlerStorage', () => {
     expect(client.incr).toHaveBeenCalledTimes(1);
     expect(client.pexpire).toHaveBeenCalledTimes(1);
     expect(record.totalHits).toBe(1);
+    expect(record.timeToExpire).toBe(60);
     expect(record.isBlocked).toBe(false);
   });
 
@@ -75,5 +76,35 @@ describe('RedisThrottlerStorage', () => {
       record = await storage.increment('ip:1', 60_000, 3, 10_000, 'default');
     }
     expect(record!.isBlocked).toBe(true);
+  });
+});
+
+describe('Redis throttle retry timing', () => {
+  it('keeps millisecond Redis expiries while reporting fresh blocks in seconds', async () => {
+    const client = healthyClient();
+    vi.mocked(client.incr).mockResolvedValue(101);
+    const record = await new RedisThrottlerStorage(client).increment(
+      'client',
+      60000,
+      100,
+      60000,
+      'default',
+    );
+    expect(record).toMatchObject({ isBlocked: true, timeToBlockExpire: 60, timeToExpire: 60 });
+    expect(client.set).toHaveBeenCalledWith('rate:block:default:client', '1', 'PX', 60000);
+  });
+  it('rounds existing block time up to whole seconds', async () => {
+    const client = healthyClient();
+    vi.mocked(client.exists).mockResolvedValue(1);
+    vi.mocked(client.pttl).mockResolvedValue(45001);
+    const record = await new RedisThrottlerStorage(client).increment(
+      'client',
+      60000,
+      100,
+      60000,
+      'default',
+    );
+    expect(record).toMatchObject({ isBlocked: true, timeToBlockExpire: 46 });
+    expect(client.incr).not.toHaveBeenCalled();
   });
 });

@@ -77,8 +77,8 @@ describe('durable event-driven jobs', () => {
     expect(send.mock.calls.slice(0, 6).every((call) => call[2].delaySeconds >= 590)).toBe(true);
     expect(redis.set).toHaveBeenCalledExactlyOnceWith('generation', 'new');
   });
-  it('never starts polling timers in queue mode, even with the legacy opt-in', () => {
-    vi.stubEnv('BONDE_JOB_MODE', 'queue');
+  it('never starts polling timers, even with stale polling mode and the legacy opt-in', () => {
+    vi.stubEnv('BONDE_JOB_MODE', 'polling');
     vi.stubEnv('BONDE_ENABLE_BACKGROUND_JOBS', 'true');
     try {
       expect(shouldRunBackgroundJobs()).toBe(false);

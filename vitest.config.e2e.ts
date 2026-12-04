@@ -5,17 +5,17 @@ export default defineConfig({
   plugins: [tsconfigPaths()],
   test: {
     globals: true,
+    setupFiles: ['./test/queue-transport.setup.ts'],
     root: './',
     // Regular integration tests must not inherit paid providers or a remote
     // cache from a developer's .env. Provider-specific suites inject fakes;
     // real OpenAI/Brave calls belong only to the explicit smoke command.
     env: {
-      AI_SHOPPING_ENABLED: 'false',
       OPENAI_API_KEY: '',
       BRAVE_SEARCH_API_KEY: '',
-      AI_USAGE_MONITORING_ENABLED: 'false',
-      SERVICE_PURCHASES_ENABLED: 'false',
-      FINANCE_ENABLED: 'false',
+      BONDE_PAYMENTS_ENABLED: 'false',
+      PAYSTACK_SECRET_KEY: '',
+      PAYSTACK_WALLET_CARD_FUNDING_APPROVED: 'false',
       DATABASE_URL: 'postgresql://bonde:bonde@127.0.0.1:5433/bonde',
       DIRECT_URL: 'postgresql://bonde:bonde@127.0.0.1:5433/bonde',
       REDIS_URL: 'redis://127.0.0.1:6379',

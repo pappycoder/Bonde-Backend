@@ -1,3 +1,5 @@
+import { PaystackClient } from './paystack.client.js';
+import { PaystackBanking } from './paystack-banking.service.js';
 import { FinanceMerchants } from './finance-merchants.service.js';
 import { FinanceReconciliation } from './finance-reconciliation.service.js';
 import { AuditLogService } from '../audit/audit-log.service.js';
@@ -5,6 +7,7 @@ import { MAIL_SENDER, type MailSender } from '../../common/mail/mail.types.js';
 import { cardAuthorizationEmail } from '../../common/mail/templates/card-authorization.js';
 import { Prisma } from '@prisma/client';
 import {
+  Optional,
   Body,
   Query,
   Controller,
@@ -42,11 +45,10 @@ import { FinanceIdentityService } from './finance-identity.service.js';
 import { FinanceWorker } from './finance-worker.service.js';
 import { FinanceEvents } from './finance-events.service.js';
 import { FinanceAuthorizations } from './finance-authorizations.service.js';
-import { SafeHavenClient, SudoClient, object, string } from './providers.js';
+import { SudoClient, object, string } from './providers.js';
 import { secretMatches } from './finance.types.js';
 import {
-  FinanceBankCompleteDto,
-  FinanceBankIdentityDto,
+  PaystackBankSetupDto,
   FinanceCommandDto,
   FinanceExecuteDto,
   FinanceIdentityDto,
@@ -106,10 +108,11 @@ export class FinanceController {
     private readonly prisma: PrismaService,
     private readonly worker: FinanceWorker,
     private readonly events: FinanceEvents,
-    private readonly safe: SafeHavenClient,
+    private readonly paystack: PaystackClient,
     private readonly sudo: SudoClient,
     private readonly merchants: FinanceMerchants,
     private readonly reconciliation: FinanceReconciliation,
+    @Optional() private readonly paystackBanking?: PaystackBanking,
   ) {}
   @Get('capabilities')
   @ApiOperation({ summary: 'Live programme availability and confirmed fees' })
@@ -130,15 +133,12 @@ export class FinanceController {
     this.capabilities.assertEnabled();
     return this.reconciliation.customer(p.userId);
   }
-  @Post('identity/bank/initiate')
+  @Post('identity/bank/paystack')
   @StrictThrottle()
-  initiate(@CurrentUser() p: AuthPrincipal, @Body() dto: FinanceBankIdentityDto) {
-    return this.identity.initiate(p.userId, dto);
-  }
-  @Post('identity/bank/complete')
-  @StrictThrottle()
-  completeBank(@CurrentUser() p: AuthPrincipal, @Body() dto: FinanceBankCompleteDto) {
-    return this.identity.completeBank(p.userId, dto);
+  @Header('Cache-Control', 'no-store')
+  setupPaystack(@CurrentUser() p: AuthPrincipal, @Body() dto: PaystackBankSetupDto) {
+    if (!this.paystackBanking) throw new ServiceUnavailableException();
+    return this.paystackBanking.start(p.userId, dto);
   }
   @Post('identity/cardholder')
   @StrictThrottle()
@@ -283,20 +283,14 @@ export class FinanceController {
   }
   @Get('banks') banks() {
     this.capabilities.assertBanking();
-    return this.safe.banks().then((data) => {
-      if (!Array.isArray(data)) throw new ServiceUnavailableException('Could not load banks');
-      return data.map((value) => {
-        const bank = object(value);
-        return { name: string(bank.name), code: string(bank.bankCode ?? bank.code) };
-      });
-    });
+    return this.paystack.banks();
   }
   @Post('resolve-account')
   @StrictThrottle()
   async resolve(@Body() dto: FinanceBankRecipientDto) {
     this.capabilities.assertBanking();
-    const data = object(await this.safe.resolve(dto.bankCode, dto.accountNumber));
-    return { accountName: string(data.accountName), accountNumber: dto.accountNumber };
+    const data = object(await this.paystack.resolve(dto.bankCode, dto.accountNumber));
+    return { accountName: string(data.account_name), accountNumber: string(data.account_number) };
   }
   @Post('cards/:id/display-session')
   @ApiCreatedResponse({ type: FinanceDisplayViewDto })
@@ -403,35 +397,6 @@ export class FinanceWebhooksController {
         true,
       );
     return { received: true };
-  }
-  @Post('webhooks/safe-haven')
-  @Public()
-  @HttpCode(200)
-  async safeHaven(
-    @Headers('authorization') authorization: string | undefined,
-    @Body() payload: Record<string, unknown>,
-  ) {
-    this.capabilities.assertEnabled();
-    // If the banking programme supports a custom callback header, authenticate it.
-    // In all cases the inbox worker independently verifies every transfer with Safe Haven.
-    if (
-      this.config.get('finance').safeHavenWebhookToken &&
-      !secretMatches(authorization, this.config.get('finance').safeHavenWebhookToken)
-    )
-      throw new UnauthorizedException('Invalid provider webhook');
-    const data = object(payload.data),
-      type = string(payload.eventType ?? payload.type);
-    return this.events.receive(
-      'safe-haven',
-      type,
-      string(data._id),
-      {
-        sessionId: string(data.sessionId),
-        status: String(data.status ?? ''),
-        reversed: String(data.isReversed === true),
-      },
-      true,
-    );
   }
   @Post('jobs')
   @Public()

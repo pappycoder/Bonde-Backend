@@ -16,7 +16,7 @@ export class KycStatusDto {
 
   @ApiProperty({
     example: true,
-    description: 'True after Safe Haven verifies a supported banking identity',
+    description: 'True after Paystack verifies a supported banking identity',
   })
   identityVerified: boolean;
 
