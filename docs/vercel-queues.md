@@ -1,10 +1,10 @@
 # Event-driven jobs on Vercel
 
-`BONDE_JOB_MODE=queue` replaces process timers and the continuously polling
-`scripts/finance-worker.mjs` runner with Vercel Queues push delivery. It requires
-the `api/jobs.mjs` private consumer in `vercel.json`. Do not stop the old runner
-until the consumer has been deployed, existing work has been seeded, and delivery
-has been verified in that environment.
+Queue dispatch and the `iad1` region are fixed in code. Process timers and the
+continuously polling runner are retired; no env toggle can reactivate them.
+The `api/jobs.mjs` private consumer must remain configured in `vercel.json`.
+Deploy the consumer, seed existing work and verify deliveries before accepting
+mutations. Old polling service definitions must remain stopped.
 
 ## Processing and recovery
 
@@ -29,7 +29,7 @@ monitor pending operation age and investigate unresolved provider outcomes.
 Reminders, renewal dates, and card expiry can exceed Vercel's seven-day message
 retention. Six-day bridge messages preserve the original deadline without booting
 Nest or opening database connections until that deadline is due. Publishers and
-consumers use `BONDE_QUEUE_REGION` (default `iad1`). Both must use the same region.
+consumers import the same fixed `QUEUE_REGION` constant (`iad1`). Both must use the same region.
 
 Queue delivery is at least once. Existing transaction/lease/idempotency checks
 remain necessary. Queue mode disables every in-process polling timer, including
@@ -46,31 +46,31 @@ perform a release handover. The deployment workflow performs full seeding.
 ## Rollout per environment
 
 1. Deploy the backend with the private queue consumer and matching configuration.
-2. Set `BONDE_JOB_MODE=queue` and `BONDE_QUEUE_REGION=iad1` for that environment
-   and redeploy. Vercel supplies queue authentication through its deployment OIDC
+2. Deploy the code with its fixed queue mode and `iad1` region.
+   Vercel supplies queue authentication through its deployment OIDC
    credentials; no provider keys or job bearer token enter queue messages.
-3. POST `/api/jobs/seed` on every release with `Authorization: Bearer FINANCE_JOB_TOKEN`.
+3. POST `/api/jobs/seed` on every release with `Authorization: Bearer BONDE_JOBS_AUTH_TOKEN`.
    It schedules the six dispatch paths to discover existing work and future dates.
-   The endpoint rejects missing/incorrect credentials and disabled queue mode.
+   The endpoint rejects missing/incorrect credentials.
 4. Verify successful `bonde-jobs` consumer deliveries and a future reminder in
    Preview. Verify that an idle dispatcher produces no new queue messages.
 5. Stop the external polling process/scheduler in that environment. Otherwise it
-   will keep invoking `/finance/jobs` and `/shopping/jobs` despite queue mode.
+   will keep invoking `/finance/jobs` and `/shopping/jobs`.
    Vercel returns 410 for those legacy POSTs before loading Nest or the database.
 6. Repeat in Production after Preview verification. Keep the root URL out of
    uptime/cron polling; it is a static cached status page.
 
-For local queue delivery, run `pnpm build` first, then use `vercel dev` with OIDC credentials from
-`vercel env pull`; normal `pnpm start:dev` retains polling unless queue mode is
-explicitly enabled. Do not point a local test at Production queues.
+For local queue delivery, run `pnpm build` first, then use `vercel dev` with OIDC
+credentials. Normal `pnpm start:dev` also uses queue mode and never starts polling
+timers. Do not point a local test at Production queues. Automated integration tests
+mock the queue transport while exercising queue-enabled application paths.
 
 ## Rollback
 
-Set `BONDE_JOB_MODE=polling`, redeploy, and restart the supervised external runner.
-Pending queue deliveries reject while queue mode is disabled; database state is
-retained for recovery. Do not remove the consumer while accepted messages still
-need processing. Review delayed deadlines and reseed before switching back to
-queue mode.
+Rollback requires a coordinated code deployment, not an env mode switch. Keep the
+consumer deployed while accepted messages need processing, preserve financial state,
+and verify/reseed future deadlines after restoring a compatible release. Do not
+restart the retired polling runner or change regions while messages remain pending.
 
 Vercel Queues still charges function compute for actual deliveries. This migration
 removes constant empty polling; it does not make real processing free or eliminate

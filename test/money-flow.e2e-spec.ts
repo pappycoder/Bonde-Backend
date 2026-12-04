@@ -1,9 +1,11 @@
+import { PaystackClient } from '../src/modules/finance/paystack.client.js';
+import { FinanceEvents } from '../src/modules/finance/finance-events.service.js';
 import { afterAll, afterEach, beforeEach, describe, expect } from 'vitest';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import type { AppConfig } from '../src/config/configuration.js';
 import { FinanceWorker } from '../src/modules/finance/finance-worker.service.js';
-import { SafeHavenClient, SudoClient } from '../src/modules/finance/providers.js';
+import { SudoClient } from '../src/modules/finance/providers.js';
 import { PasscodeService } from '../src/modules/passcode/passcode.service.js';
 import { SEED_USER_ID, seedBaseFixtures, truncateAll, type BootedE2EApp } from './e2e-app.js';
 import { bootFinanceE2EApp, financeTestEnvironment } from './finance-fixtures.js';
@@ -24,45 +26,81 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
   let transferPosts: number;
   let lostResponse: boolean;
   let payoutPending: boolean;
-  let badSweep: boolean;
-  const safe = {
-    resolve: async () => ({ sessionId: 'enquiry', accountName: 'Recipient' }),
+  const paystack = {
+    domain: 'test',
+    enabled: () => true,
+    resolve: async () => ({ account_number: recipient, account_name: 'Recipient' }),
     call: async (
       path: string,
       method = 'GET',
       body?: Record<string, unknown>,
     ): Promise<unknown> => {
-      if (path === '/transfers/tqs') {
-        const data = transfers.get(String(body?.sessionId));
-        if (!data) throw new Error('Unknown transfer');
-        return data;
+      if (path.startsWith('/transaction/verify/')) {
+        const reference = decodeURIComponent(path.split('/').at(-1)!);
+        const d = transfers.get(reference)!;
+        return {
+          id: [...transfers.keys()].indexOf(reference) + 1,
+          reference,
+          domain: 'test',
+          status: 'success',
+          currency: 'NGN',
+          amount: Number(d.amount) * 100,
+          fees: Number(d.fees ?? 0) * 100,
+          customer: { customer_code: 'CUS_qa' },
+          authorization: {
+            channel: 'dedicated_nuban',
+            receiver_bank_account_number: depositNumber,
+          },
+        };
       }
-      if (path === '/transfers' && method === 'POST') {
+      if (path === '/transferrecipient') return { recipient_code: 'RCP_qa' };
+      if (path === '/transfer' && method === 'POST') {
         transferPosts++;
-        const id = String(body!.paymentReference),
-          isPayout = body!.debitAccountNumber === treasury;
-        const result = {
+        const id = String(body!.reference);
+        transfers.set(`session-${id}`, {
           _id: `transfer-${id}`,
           sessionId: `session-${id}`,
           paymentReference: id,
-          amount: body!.amount,
-          debitAccountNumber: body!.debitAccountNumber,
-          creditAccountNumber: !isPayout && badSweep ? recipient : body!.beneficiaryAccountNumber,
-          destinationInstitutionCode: body!.beneficiaryBankCode,
-          status: isPayout && payoutPending ? 'Pending' : 'Completed',
-          fees: isPayout ? 7 : 0,
-        };
-        transfers.set(result.sessionId, result);
-        if (isPayout && lostResponse) {
+          amount: Number(body!.amount) / 100,
+          debitAccountNumber: treasury,
+          creditAccountNumber: recipient,
+          destinationInstitutionCode: 'bank',
+          status: payoutPending ? 'Pending' : 'Completed',
+          fees: 7,
+        });
+        if (lostResponse) {
           lostResponse = false;
           throw new Error('Response lost after transfer');
         }
-        return result;
+        return { transfer_code: `transfer-${id}` };
       }
-      if (path.startsWith('/accounts?'))
-        return [{ _id: 'treasury-id', accountNumber: treasury, availableBalance: 10000 }];
-      if (path.startsWith('/transfers?')) return [...transfers.values()];
-      throw new Error(`Unexpected Safe Haven request ${path}`);
+      if (path.startsWith('/transfer/verify/')) {
+        const id = path.split('/').at(-1)!;
+        const d = transfers.get(`session-${id}`)!;
+        return {
+          reference: id,
+          domain: 'test',
+          currency: 'NGN',
+          source: 'balance',
+          amount: Number(d.amount) * 100,
+          fee: Number(d.fees) * 100,
+          status: d.isReversed
+            ? 'reversed'
+            : d.status === 'Completed'
+              ? 'success'
+              : d.status === 'Failed'
+                ? 'failed'
+                : 'pending',
+          recipient: {
+            recipient_code: 'RCP_qa',
+            details: {
+              account_number: d.creditAccountNumber,
+              bank_code: d.destinationInstitutionCode,
+            },
+          },
+        };
+      }
+      throw new Error(`Unexpected bank request ${path}`);
     },
   };
   const sudo = {
@@ -114,10 +152,9 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
     transferPosts = 0;
     lostResponse = false;
     payoutPending = false;
-    badSweep = false;
     ctx = await bootFinanceE2EApp({
       overrides: [
-        { token: SafeHavenClient, useValue: safe },
+        { token: PaystackClient, useValue: paystack },
         { token: SudoClient, useValue: sudo },
       ],
     });
@@ -126,19 +163,10 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
       environment: 'sandbox',
       sudoBusinessId: 'test-business',
       sudoWebhookToken: 'test-sudo',
-      safeHavenWebhookToken: 'test-bank',
       jobToken: 'test-jobs',
-      treasuryAccountNumber: treasury,
-      safeHavenBankCode: 'bank',
-      incomingFeeBearer: 'sender',
-      withdrawalFee: '10.00',
-      ngnBrand: 'Verve',
-      ngnCardProgrammes: ['Verve', 'MasterCard', 'Visa'].map((brand) => ({
-        brand,
-        issueFee: '5.00',
-        fundingSourceId: `source-${brand}`,
-        settlementId: `settlement-${brand}`,
-      })),
+      ngnIssueFee: '5.00',
+      ngnFundingSourceId: 'source-Verve',
+      ngnSettlementId: 'settlement-Verve',
     });
     await truncateAll(ctx.prisma);
     await seedBaseFixtures(ctx.prisma);
@@ -152,7 +180,9 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
         sudoStatus: 'READY',
         bankStatus: 'READY',
         sudoId: 'customer',
-        bankAccountId: 'deposit-id',
+        bankAccountId: 'paystack:deposit-id',
+        paystackCustomerCode: 'CUS_qa',
+        bankingProvider: 'paystack',
         bankAccountNumber: depositNumber,
       },
     });
@@ -165,11 +195,16 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
     return ctx.raw.post('/finance/jobs').set('Authorization', 'Bearer test-jobs').expect(200);
   }
   async function bankEvent(data: Record<string, unknown>, type: string) {
-    await ctx.raw
-      .post('/finance/webhooks/safe-haven')
-      .set('Authorization', 'test-bank')
-      .send({ eventType: type, data })
-      .expect(200);
+    const ref = type === 'account.credit' ? String(data.sessionId) : String(data.paymentReference);
+    await ctx.app
+      .get(FinanceEvents)
+      .receive(
+        'paystack',
+        type === 'account.credit' ? 'charge.success' : 'transfer.success',
+        ref,
+        { status: String(data.status), reversed: String(data.isReversed ?? false) },
+        true,
+      );
   }
   async function sudoEvent(
     type: string,
@@ -283,7 +318,7 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
     ).toBe(0);
   }
 
-  it.each(['Verve', 'MasterCard', 'Visa'])(
+  it.each(['Verve'])(
     'runs the complete flow for %s without double-debiting the wallet',
     async (brand) => {
       const incoming = await deposit();
@@ -291,7 +326,7 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
       await jobs();
       expect((await balances()).wallet).toBe('1000.00');
       expect(
-        await ctx.prisma.financeJournal.count({ where: { reference: 'deposit:deposit' } }),
+        await ctx.prisma.financeJournal.count({ where: { reference: 'paystack:deposit:1' } }),
       ).toBe(1);
       const card = await issue(brand);
       await fund(card);
@@ -332,7 +367,7 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
   );
   it('recovers a lost bank transfer response without posting a second transfer', async () => {
     await deposit();
-    await jobs(); // Finish the deposit sweep before counting payout POSTs.
+    await jobs(); // Finish deposit processing before counting payout POSTs.
     const before = transferPosts;
     lostResponse = true;
     const result = await withdraw();
@@ -397,17 +432,9 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
     expect(await ctx.prisma.notification.count({ where: { title: 'Withdrawal failed' } })).toBe(1);
     await assertBalanced();
   });
-  it('does not mark a sweep successful when the provider confirms a different destination', async () => {
-    badSweep = true;
+  it('credits deposits without creating bank sweep operations', async () => {
     await deposit();
-    await jobs();
-    const sweep = await ctx.prisma.financeOperation.findFirstOrThrow({ where: { kind: 'SWEEP' } });
-    expect(sweep.status).not.toBe('SUCCEEDED');
-    expect((await balances()).wallet).toBe('1000.00');
-    expect(await ctx.prisma.financeJournal.count({ where: { reference: 'deposit:deposit' } })).toBe(
-      1,
-    );
-    await assertBalanced();
+    expect(await ctx.prisma.financeOperation.count({ where: { kind: 'SWEEP' } })).toBe(0);
   });
   it.each(['authorization.declined', 'transaction.refund'])(
     'releases %s holds to the wallet after retirement',
@@ -438,11 +465,11 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
       await assertBalanced();
     },
   );
-  it('preserves an accepted payout source after treasury configuration changes', async () => {
+  it('preserves an accepted payout source after bank configuration changes', async () => {
     await deposit();
     payoutPending = true;
     const result = await withdraw();
-    config.treasuryAccountNumber = '3333333333';
+    config.paystackPreferredBank = 'titan-paystack';
     Object.assign(transfers.get(`session-${result.body.id}`)!, { status: 'Completed' });
     await jobs();
     expect((await ctx.http.get(`/finance/operations/${result.body.id}`)).body.status).toBe(
@@ -451,14 +478,14 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
     expect((await balances()).wallet).toBe('793.00');
     await assertBalanced();
   });
-  it('returns a cancelled card to its original settlement after its programme is removed', async () => {
+  it('returns a cancelled card to its original settlement after routing changes', async () => {
     await deposit();
-    const card = await issue('MasterCard');
+    const card = await issue('Verve');
     await fund(card);
-    config.ngnCardProgrammes = config.ngnCardProgrammes!.filter((p) => p.brand === 'Verve');
+    config.ngnSettlementId = 'replacement-settlement';
     const result = await command({ kind: 'CANCEL', cardId: card, cancellationReason: 'lost' });
     expect(result.body.status).toBe('SUCCEEDED');
-    expect([...cards.values()][0].creditAccountId).toBe('settlement-MasterCard');
+    expect([...cards.values()][0].creditAccountId).toBe('settlement-Verve');
     expect(await balances(card)).toMatchObject({ wallet: '995.00', card: '0.00', held: '0.00' });
     await assertBalanced();
   });
@@ -473,10 +500,10 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
     expect(await balances(card)).toMatchObject({ wallet: '395.00', card: '600.00' });
     await assertBalanced();
   });
-  it('keeps allocations isolated between different cards and brands', async () => {
+  it('keeps allocations isolated between separate Verve cards', async () => {
     await deposit();
-    const mastercard = await issue('MasterCard'),
-      visa = await issue('Visa');
+    const mastercard = await issue('Verve'),
+      visa = await issue('Verve');
     await fund(mastercard, '100.00');
     await fund(visa, '200.00');
     expect(await authorize(mastercard, 150, 'too-large')).toBe('51');

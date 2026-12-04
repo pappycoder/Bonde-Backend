@@ -19,7 +19,7 @@ import { PasscodeService } from '../passcode/passcode.service.js';
 import { LedgerService, type Posting } from './ledger.service.js';
 import { fingerprint, holdKey, systemKey, walletKey } from './finance.types.js';
 import { ServiceQuoteDto } from './service-purchase.dto.js';
-import { SafeHavenVasClient, isTv, type ServiceOutcome } from './safe-haven-vas.client.js';
+import { ServiceProviderClient, isTv, type ServiceOutcome } from './service-provider.client.js';
 import { shouldRunBackgroundJobs } from '../../common/runtime.js';
 
 type OrderWithQuote = ServiceOrder & { quote: ServiceQuote };
@@ -30,13 +30,13 @@ export class ServicePurchases implements OnModuleInit, OnModuleDestroy {
   private running = false;
   constructor(
     private readonly prisma: PrismaService,
-    private readonly provider: SafeHavenVasClient,
+    private readonly provider: ServiceProviderClient,
     private readonly ledger: LedgerService,
     private readonly passcode: PasscodeService,
     private readonly config: ConfigService<AppConfig, true>,
   ) {}
   onModuleInit() {
-    if (!shouldRunBackgroundJobs()) return;
+    if (!shouldRunBackgroundJobs() || this.provider.name === 'UNAVAILABLE') return;
     this.timer = setInterval(() => void this.run().catch(() => undefined), 15_000);
     this.timer.unref();
   }
@@ -520,7 +520,10 @@ export class ServicePurchases implements OnModuleInit, OnModuleDestroy {
         });
       else {
         lines.push({
-          key: systemKey(`safe-haven-${order.environment}-settlement`, 'NGN'),
+          key: systemKey(
+            `service-${order.provider.toLowerCase()}-${order.environment}-settlement`,
+            'NGN',
+          ),
           currency: 'NGN',
           kind: 'SERVICE_SETTLEMENT',
           amount: order.quote.amount,

@@ -13,22 +13,18 @@ describe('settlement liquidity coverage', () => {
       {
         $queryRaw: vi.fn(async () => [
           { currency: 'NGN', id: 'historical', brand: 'Visa' },
-          { currency: 'NGN', id: 'shared', brand: 'Verve' },
+          { currency: 'NGN', id: 'shared', brand: 'MasterCard' },
+          { currency: 'NGN', id: 'unavailable', brand: 'Visa' },
         ]),
       } as never,
       {
-        call: vi.fn(async () => [{ accountNumber: 'treasury', accountBalance: 100000 }]),
+        call: vi.fn(async () => [{ currency: 'NGN', balance: 10000000 }]),
       } as never,
       sudo as never,
       {
         get: () => ({
-          treasuryAccountNumber: 'treasury',
-          ngnSettlementId: 'legacy',
-          ngnCardProgrammes: [
-            { brand: 'Verve', settlementId: 'shared' },
-            { brand: 'MasterCard', settlementId: 'shared' },
-            { brand: 'Visa', settlementId: 'unavailable' },
-          ],
+          ngnSettlementId: 'shared',
+          usdSettlementId: 'usd-account',
         }),
       } as never,
     );
@@ -40,24 +36,24 @@ describe('settlement liquidity coverage', () => {
     ]);
     expect(result.snapshots.find((s) => s.accountId === 'unavailable')?.available).toBeNull();
     expect(result.snapshots.find((s) => s.accountId === 'historical')?.available).toBe('123.45');
-    expect(result.snapshots.find((s) => s.provider === 'safe-haven')?.available).toBe('100000.00');
+    expect(result.snapshots.find((s) => s.provider === 'paystack')?.available).toBe('100000.00');
     expect(result.overlapPossible).toBe(true);
     expect(result).not.toHaveProperty('total');
   });
 });
 
-describe('Safe Haven treasury balance evidence', () => {
+describe('Paystack balance balance evidence', () => {
   it.each([undefined, null, '', 'not-a-balance', 'Infinity'])(
-    'keeps malformed accountBalance %j unavailable',
-    async (accountBalance) => {
+    'keeps malformed balance %j unavailable',
+    async (balance) => {
       const service = new FinanceReconciliation(
         { $queryRaw: vi.fn(async () => []) } as never,
-        { call: vi.fn(async () => [{ accountNumber: 'treasury', accountBalance }]) } as never,
+        { call: vi.fn(async () => [{ currency: 'NGN', balance }]) } as never,
         {} as never,
         { get: () => ({ treasuryAccountNumber: 'treasury' }) } as never,
       );
       const result = await service.liquidity();
-      expect(result.snapshots.find((s) => s.provider === 'safe-haven')?.available).toBeNull();
+      expect(result.snapshots.find((s) => s.provider === 'paystack')?.available).toBeNull();
     },
   );
 });

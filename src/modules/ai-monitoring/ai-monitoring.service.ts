@@ -87,9 +87,7 @@ export class AiMonitoringService implements OnModuleInit, OnModuleDestroy {
   }
   assertEnabled() {
     if (!this.config.get('aiMonitoring', { infer: true }).enabled)
-      throw new ServiceUnavailableException(
-        'AI monitoring is awaiting activation. Apply its database migration and enable AI_USAGE_MONITORING_ENABLED.',
-      );
+      throw new ServiceUnavailableException('AI usage monitoring is unavailable.');
   }
 
   private async account(tx: Prisma.TransactionClient, provider: AiProvider) {

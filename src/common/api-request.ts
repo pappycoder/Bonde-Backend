@@ -12,14 +12,19 @@ export function normalizeApiRequest(request: { url?: string; query?: Record<stri
   }
 }
 
-export function isRetiredPollingRequest(
-  method: string | undefined,
-  url: string | undefined,
-  mode: string | undefined,
-) {
+export function isRetiredPollingRequest(method: string | undefined, url: string | undefined) {
   return (
-    mode === 'queue' &&
     method === 'POST' &&
     ['/api/finance/jobs', '/api/shopping/jobs'].includes((url || '').split('?')[0])
+  );
+}
+
+/** Unknown/removed callbacks cannot initialize the application or contact a provider. */
+export function isRetiredProviderCallback(url: string | undefined) {
+  const path = (url ?? '').split('?')[0].replace(/\/+$/, '');
+  return (
+    path.startsWith('/api/billing/webhooks/') ||
+    (path.startsWith('/api/finance/webhooks/') &&
+      !['/api/finance/webhooks/sudo', '/api/finance/webhooks/paystack'].includes(path))
   );
 }

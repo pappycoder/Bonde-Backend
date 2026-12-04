@@ -43,14 +43,14 @@ describe('Existing screens through canonical finance commands', () => {
   }
   it('binds brand selection to proof and durably stores the accepted programme', async () => {
     const config = ctx.app.get<ConfigService<AppConfig, true>>(ConfigService).get('finance');
-    const original = config.ngnCardProgrammes;
+    const original = config.ngnIssueFee;
     const programme = {
-      brand: 'MasterCard' as const,
+      brand: 'Verve' as const,
       issueFee: '5.00',
-      fundingSourceId: 'test-mastercard-source',
-      settlementId: 'test-settlement',
+      fundingSourceId: config.ngnFundingSourceId,
+      settlementId: config.ngnSettlementId,
     };
-    config.ngnCardProgrammes = [programme, { ...programme, brand: 'Verve' }];
+    config.ngnIssueFee = '5.00';
     try {
       await ctx.prisma.profile.update({
         where: { id: SEED_USER_ID },
@@ -63,7 +63,7 @@ describe('Existing screens through canonical finance commands', () => {
       const command = {
         kind: 'ISSUE' as const,
         currency: 'NGN' as const,
-        brand: 'MasterCard' as const,
+        brand: 'Verve' as const,
         amount: '0.00',
         fee: '5.00',
       };
@@ -71,7 +71,7 @@ describe('Existing screens through canonical finance commands', () => {
       await expect(
         finance.execute(
           SEED_USER_ID,
-          { ...command, brand: 'Verve' },
+          { ...command, brand: 'Visa' },
           proof.proof,
           'brand-test-tampered-key',
         ),
@@ -86,12 +86,12 @@ describe('Existing screens through canonical finance commands', () => {
         where: { id: operation.id },
       });
       expect(stored.request).toMatchObject({
-        brand: 'MasterCard',
+        brand: 'Verve',
         issuanceProgramme: programme,
       });
       expect(
         (await ctx.prisma.card.findUniqueOrThrow({ where: { id: operation.cardId! } })).brand,
-      ).toBe('MasterCard');
+      ).toBe('Verve');
       const replay = await finance.execute(
         SEED_USER_ID,
         command,
@@ -103,7 +103,7 @@ describe('Existing screens through canonical finance commands', () => {
         '95.00',
       );
     } finally {
-      config.ngnCardProgrammes = original;
+      config.ngnIssueFee = original;
     }
   });
 

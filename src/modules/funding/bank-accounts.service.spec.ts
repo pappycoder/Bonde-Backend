@@ -6,8 +6,8 @@ function setup() {
   const client = {
     banks: vi.fn(async () => [{ name: 'Access Bank', bankCode: '044' }]),
     resolve: vi.fn(async () => ({
-      accountNumber: '0690000034',
-      accountName: 'Verified Owner',
+      account_number: '0690000034',
+      account_name: 'Verified Owner',
     })),
   };
   const prisma = {

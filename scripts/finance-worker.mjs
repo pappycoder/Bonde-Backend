@@ -13,13 +13,13 @@ export function workerOrigin(value) {
     url.search ||
     url.hash
   ) {
-    throw new Error('FINANCE_API_URL must be an HTTPS origin (HTTP is allowed only on loopback)');
+    throw new Error('Job origin must be an HTTPS origin (HTTP is allowed only on loopback)');
   }
   return url.origin;
 }
 
 export async function runJobs(base, token, request = fetch) {
-  if (!token) throw new Error('FINANCE_JOB_TOKEN is required');
+  if (!token) throw new Error('BONDE_JOBS_AUTH_TOKEN is required');
   const origin = workerOrigin(base);
   const results = await Promise.allSettled(
     ['finance', 'shopping'].map(async (job) => {
@@ -42,29 +42,7 @@ export async function runJobs(base, token, request = fetch) {
   return results.map((result) => result.value);
 }
 
+// Retain a failing entrypoint for old service definitions; never restart polling.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (process.env.BONDE_JOB_MODE === 'queue')
-    throw new Error('Queue mode is enabled; stop the polling runner and use Vercel Queues');
-  const base = workerOrigin(process.env.FINANCE_API_URL);
-  const token = process.env.FINANCE_JOB_TOKEN;
-  if (!token) throw new Error('FINANCE_JOB_TOKEN is required');
-  async function tick() {
-    const result = await runJobs(base, token);
-    console.log(JSON.stringify({ at: new Date().toISOString(), result }));
-  }
-  if (process.argv.includes('--once')) await tick();
-  else {
-    for (;;) {
-      try {
-        await tick();
-      } catch (error) {
-        console.error(
-          error instanceof AggregateError
-            ? error.errors.map((e) => e.message).join('; ')
-            : 'Background job failed',
-        );
-      }
-      await new Promise((resolve) => setTimeout(resolve, 60_000));
-    }
-  }
+  throw new Error('Polling runner retired; queue dispatch is fixed in code');
 }

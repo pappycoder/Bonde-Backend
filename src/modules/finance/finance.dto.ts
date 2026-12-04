@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Type, Transform } from 'class-transformer';
 import {
   IsIn,
   IsBoolean,
@@ -80,15 +80,14 @@ export class FinanceIdentityDto {
   @IsString() @MaxLength(100) state!: string;
   @IsString() @MaxLength(20) postalCode!: string;
 }
-export class FinanceBankIdentityDto {
-  @IsIn(['BVN', 'NIN']) identityType!: 'BVN' | 'NIN';
-  @Matches(/^\d{11}$/) identityNumber!: string;
+export class PaystackBankSetupDto extends FinanceIdentityDto {
+  @IsIn(['BVN']) declare identityType: 'BVN';
+  @Matches(/^\d{10}$/) accountNumber!: string;
+  @Matches(/^\d{3,10}$/) bankCode!: string;
+  @Transform(({ obj, key }) => (obj as Record<string, unknown>)[key])
+  @IsIn([true])
+  consent!: boolean;
 }
-export class FinanceBankCompleteDto extends FinanceBankIdentityDto {
-  @IsString() @MaxLength(100) identityId!: string;
-  @Matches(/^\d{4,8}$/) otp!: string;
-}
-
 export class FinanceWalletViewDto {
   id!: string;
   currency!: string;

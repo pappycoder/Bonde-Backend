@@ -7,6 +7,9 @@ import { MemoryThrottlerStorage } from './memory-throttler.storage.js';
  * Shape returned by ThrottlerStorage.increment. Mirrors the record interface
  * consumed by the throttler guard's default tracker.
  */
+// Nest accepts durations in milliseconds but exposes remaining times in seconds.
+const seconds = (ms: number) => Math.max(0, Math.ceil(ms / 1000));
+
 export interface ThrottlerStorageRecord {
   totalHits: number;
   timeToExpire: number;
@@ -73,9 +76,9 @@ export class RedisThrottlerStorage implements ThrottlerStorage {
       const blockTTL = await this.client.pttl(blockKey);
       return {
         totalHits: limit,
-        timeToExpire: ttl,
+        timeToExpire: seconds(ttl),
         isBlocked: true,
-        timeToBlockExpire: blockTTL > 0 ? blockTTL : blockDuration,
+        timeToBlockExpire: seconds(blockTTL > 0 ? blockTTL : blockDuration),
       };
     }
 
@@ -96,15 +99,15 @@ export class RedisThrottlerStorage implements ThrottlerStorage {
       }
       return {
         totalHits,
-        timeToExpire: timeToExpire > 0 ? timeToExpire : ttl,
+        timeToExpire: seconds(timeToExpire > 0 ? timeToExpire : ttl),
         isBlocked: true,
-        timeToBlockExpire: blockDuration,
+        timeToBlockExpire: seconds(blockDuration),
       };
     }
 
     return {
       totalHits,
-      timeToExpire: timeToExpire > 0 ? timeToExpire : ttl,
+      timeToExpire: seconds(timeToExpire > 0 ? timeToExpire : ttl),
       isBlocked: false,
       timeToBlockExpire: 0,
     };

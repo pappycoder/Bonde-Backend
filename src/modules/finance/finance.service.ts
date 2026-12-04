@@ -1,3 +1,4 @@
+import { paystackWithdrawalFee } from './paystack.client.js';
 import { selectCardProgramme } from './card-programmes.js';
 import { FinancePolicy } from './finance-policy.service.js';
 import { FinanceRetirement } from './finance-retirement.service.js';
@@ -60,7 +61,7 @@ export class FinanceService {
     }));
   }
   async overview(userId: string) {
-    return {
+    const view = {
       userId,
       capabilities: this.capabilities.view(),
       wallets: await this.wallets(userId),
@@ -73,6 +74,8 @@ export class FinanceService {
               bankAccountNumber: true,
               bankAccountName: true,
               bankCode: true,
+              bankName: true,
+              bankingProvider: true,
               status: true,
               bankStatus: true,
               sudoStatus: true,
@@ -80,6 +83,23 @@ export class FinanceService {
           })
         : null,
     };
+    const customer = view.customer;
+    if (customer && customer.bankingProvider !== 'paystack' && customer.bankAccountId) {
+      return {
+        ...view,
+        customer: {
+          ...customer,
+          bankAccountId: null,
+          bankAccountNumber: null,
+          bankAccountName: null,
+          bankCode: null,
+          bankName: null,
+          status: 'PENDING',
+          bankStatus: 'REVIEW',
+        },
+      };
+    }
+    return view;
   }
   validate(command: FinanceCommandDto) {
     currencyOf(command.currency);
@@ -91,7 +111,7 @@ export class FinanceService {
       command.kind === 'ISSUE'
         ? selectCardProgramme(c, command.currency, command.brand).issueFee
         : command.kind === 'WITHDRAW'
-          ? c.withdrawalFee
+          ? paystackWithdrawalFee(command.amount)
           : '0.00';
     if (!amountOf(command.fee, true).equals(amountOf(fee, true)))
       throw new ConflictException('Fees changed. Review a new quote.');
@@ -503,7 +523,10 @@ export class FinanceService {
           request: {
             ...command,
             ...(command.kind === 'WITHDRAW'
-              ? { treasuryAccountNumber: c.treasuryAccountNumber }
+              ? {
+                  treasuryAccountNumber: 'paystack:balance',
+                  bankingProvider: 'paystack',
+                }
               : {}),
             ...(command.kind === 'ISSUE'
               ? {

@@ -96,7 +96,7 @@ function detailRow(overrides: Partial<TxSource> = {}) {
     providerEvents: [
       {
         id: '99999999-9999-4999-8999-999999999999',
-        provider: 'safe-haven',
+        provider: 'legacy',
         reference: 'bonde_wd_1',
         eventType: 'transfer.disburse',
         status: 'PROCESSED',

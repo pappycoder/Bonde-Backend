@@ -10,11 +10,11 @@ const input = {
   delivery: { deliveryAddress: null, recipient: null },
   messages: [{ role: 'USER', content: 'Find headphones' }],
 };
-function setup() {
+function setup(nodeEnv = 'test') {
   const config = {
     get: (key: string) =>
       key === 'nodeEnv'
-        ? 'test'
+        ? nodeEnv
         : {
             aiEnabled: true,
             openaiKey: 'test-only',
@@ -69,6 +69,24 @@ function response(output: unknown[]) {
 }
 afterEach(() => vi.unstubAllGlobals());
 describe('bounded shopping agent', () => {
+  it('allows configured production AI without a separate pricing-approval flag', async () => {
+    const { agent } = setup('production');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        response([
+          call('finish_reply', {
+            disposition: 'SHOPPING',
+            text: 'What would you like to buy?',
+            resultIds: [],
+            quoteIds: [],
+          }),
+        ]),
+      ),
+    );
+    expect((await agent.reply(input as never)).text).toBe('What would you like to buy?');
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
   it.each([
     ['spotify', 'https://www.spotify.com/premium/'],
     ['youtube-premium', 'https://www.youtube.com/premium'],

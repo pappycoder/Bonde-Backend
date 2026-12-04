@@ -11,7 +11,7 @@ import { KycService } from './kyc.service.js';
 export class KycController {
   constructor(private readonly kyc: KycService) {}
   @Get()
-  @ApiOperation({ summary: 'Read your Safe Haven banking identity verification status' })
+  @ApiOperation({ summary: 'Read your Paystack banking identity verification status' })
   @ApiOkResponse({ type: KycStatusDto })
   @ApiErrorResponse()
   status(@CurrentUser() principal: AuthPrincipal) {

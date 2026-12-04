@@ -10,7 +10,7 @@ describe('MemoryThrottlerStorage', () => {
     const second = await storage.increment('ip:1', 60_000, 10, 0, 'default');
     expect(second.totalHits).toBe(2);
     expect(second.timeToExpire).toBeGreaterThan(0);
-    expect(second.timeToExpire).toBeLessThanOrEqual(60_000);
+    expect(second.timeToExpire).toBeLessThanOrEqual(60);
   });
 
   it('blocks only once the limit is exceeded', async () => {
@@ -24,7 +24,7 @@ describe('MemoryThrottlerStorage', () => {
     expect(results[3].isBlocked).toBe(true);
     expect(results[3].totalHits).toBe(4);
     expect(results[3].timeToBlockExpire).toBeGreaterThan(0);
-    expect(results[3].timeToBlockExpire).toBeLessThanOrEqual(5_000);
+    expect(results[3].timeToBlockExpire).toBeLessThanOrEqual(5);
   });
 
   it('keeps an IP blocked until the block window lapses', async () => {

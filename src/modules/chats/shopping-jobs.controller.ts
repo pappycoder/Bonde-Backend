@@ -88,7 +88,7 @@ export class ShoppingJobsController {
       orders,
       oldestPending: oldest,
       supplierBalance: await this.prisma.supplierBalanceSnapshot.findFirst({
-        where: { provider: 'SAFE_HAVEN' },
+        where: { provider: 'UNAVAILABLE' },
         orderBy: { observedAt: 'desc' },
       }),
     };

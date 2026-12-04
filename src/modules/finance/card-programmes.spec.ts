@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { parseCardProgrammes, selectCardProgramme } from './card-programmes.js';
+import { cardProgrammes, selectCardProgramme } from './card-programmes.js';
 import type { FinanceConfig } from './finance.config.js';
 import { FinanceService } from './finance.service.js';
 import { FinanceCapabilities } from './finance-capabilities.service.js';
@@ -21,33 +21,34 @@ const programmes = [
   },
 ];
 const config = {
-  ngnBrand: 'Verve',
   ngnIssueFee: '2.50',
-  ngnCardProgrammes: programmes,
+  usdIssueFee: '5.00',
+  ngnFundingSourceId: 'verve-source',
+  ngnSettlementId: 'verve-account',
+  usdFundingSourceId: 'mc-source',
+  usdSettlementId: 'mc-account',
 } as FinanceConfig;
 
-describe('approved card programmes', () => {
-  it('rejects duplicate brands, missing routing and invalid fees', () => {
-    expect(parseCardProgrammes('')).toBeUndefined();
-    expect(parseCardProgrammes(JSON.stringify(programmes))).toEqual(programmes);
-    for (const value of [
-      [],
-      {},
-      [programmes[0], programmes[0]],
-      [{ ...programmes[0], brand: 'Other' }],
-      [{ ...programmes[0], issueFee: '-1' }],
-      [{ ...programmes[0], issueFee: 5 }],
-      [{ ...programmes[0], issueFee: '1.001' }],
-      [{ ...programmes[0], settlementId: '' }],
-      [{ ...programmes[0], secret: 'invalid' }],
-    ])
-      expect(() => parseCardProgrammes(JSON.stringify(value))).toThrow();
+describe('fixed card programmes', () => {
+  it('offers only Verve for NGN and Visa/Mastercard for USD', () => {
+    expect(cardProgrammes(config, 'NGN')).toEqual([programmes[0]]);
+    expect(cardProgrammes(config, 'USD').map((p) => p.brand)).toEqual(['Visa', 'MasterCard']);
+    expect(selectCardProgramme(config, 'NGN').brand).toBe('Verve');
+    expect(selectCardProgramme(config, 'USD').brand).toBe('MasterCard');
+    expect(selectCardProgramme(config, 'USD', 'Visa').settlementId).toBe('mc-account');
   });
-  it('keeps legacy defaults and rejects unconfigured brands', () => {
-    expect(selectCardProgramme(config, 'NGN')).toEqual(programmes[0]);
-    expect(selectCardProgramme({ ...config, ngnBrand: 'Visa' }, 'NGN')).toEqual(programmes[0]);
-    expect(selectCardProgramme(config, 'NGN', 'MasterCard')).toEqual(programmes[1]);
-    expect(() => selectCardProgramme(config, 'NGN', 'Visa')).toThrow('not available');
+  it('rejects unsupported brand/currency pairs without accepting stale configuration overrides', () => {
+    const stale = { ...config, ngnBrand: 'Visa', ngnCardProgrammes: programmes };
+    for (const [currency, brand] of [
+      ['NGN', 'Visa'],
+      ['NGN', 'MasterCard'],
+      ['NGN', 'AfriGo'],
+      ['USD', 'Verve'],
+      ['USD', 'AfriGo'],
+      ['EUR', 'Visa'],
+    ])
+      expect(() => selectCardProgramme(stale, currency, brand)).toThrow('not available');
+    expect(cardProgrammes(config, 'EUR')).toEqual([]);
   });
   it('checks the selected fee and binds the brand into passcode proofs', () => {
     const service = new FinanceService(
@@ -62,14 +63,14 @@ describe('approved card programmes', () => {
     );
     const command = {
       kind: 'ISSUE' as const,
-      currency: 'NGN' as const,
+      currency: 'USD' as const,
       brand: 'MasterCard' as const,
       amount: '0.00',
       fee: '5.00',
     };
     expect(() => service.validate(command)).not.toThrow();
     expect(() => service.validate({ ...command, fee: '2.50' })).toThrow('Fees changed');
-    expect(() => service.validate({ ...command, brand: 'Visa' })).toThrow('not available');
+    expect(() => service.validate({ ...command, brand: 'Verve' })).toThrow('not available');
     expect(() => service.validate({ ...command, kind: 'PAUSE', fee: '0.00' })).toThrow(
       'only be selected',
     );
@@ -82,26 +83,24 @@ describe('approved card programmes', () => {
       environment: 'sandbox',
       ngnEnabled: true,
       sudoBaseUrl: 'https://api.sandbox.sudo.cards',
-      safeHavenBaseUrl: 'https://api.sandbox.safehavenmfb.com',
+      paystackSecretKey: 'sk_test_fixture',
+      paystackPreferredBank: 'test-bank',
       sudoKey: 'key',
       sudoBusinessId: 'business',
       sudoWebhookToken: 'token',
-      safeHavenClientId: 'client',
-      safeHavenIssuer: 'issuer',
-      safeHavenPrivateKey: 'private',
-      safeHavenBankCode: 'bank',
-      treasuryAccountNumber: 'treasury',
       jobToken: 'jobs',
-      incomingFeeBearer: 'sender',
       feesVerified: true,
       treasuryVerified: true,
     };
     const capabilities = new FinanceCapabilities({ get: () => c } as never);
     expect(capabilities.view().currencies.NGN.programmes).toEqual([
       { brand: 'Verve', issueFee: '2.50' },
-      { brand: 'MasterCard', issueFee: '5.00' },
     ]);
     expect(capabilities.view().currencies.USD.enabled).toBe(false);
+    expect(capabilities.view().currencies.USD.programmes).toEqual([
+      { brand: 'Visa', issueFee: '5.00' },
+      { brand: 'MasterCard', issueFee: '5.00' },
+    ]);
     c.ngnEnabled = false;
     expect(capabilities.view().currencies.NGN.programmes).toEqual([]);
   });
@@ -131,7 +130,11 @@ describe('approved card programmes', () => {
         get: (key: string) =>
           key === 'publicUrl'
             ? 'https://bonde.test'
-            : { ...config, ngnBrand: 'Visa', ngnCardProgrammes: [] },
+            : {
+                ...config,
+                ngnSettlementId: 'changed-account',
+                ngnFundingSourceId: 'changed-source',
+              },
       } as never,
       {} as never,
       {} as never,

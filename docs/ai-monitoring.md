@@ -14,10 +14,10 @@ use the selected reporting period.
    The migration is `20261113000000_ai_usage_monitoring`. Test it against a staging
    database before production deployment. No application database is migrated by
    the automated tests.
-2. Set `AI_USAGE_MONITORING_ENABLED=true` in the backend environment and restart
-   the backend. It defaults to false, so existing shopping requests keep working
-   while deployment approval or database migration is pending. Disabled monitoring
-   does not access the new tables or start alert jobs.
+2. Restart the backend after migrating. Usage monitoring is enabled in code in all
+   environments; no activation env variable is needed. Metered requests record provider
+   usage and the existing queue dispatch handles monitoring work on Vercel. Configure
+   provider credentials separately; enabling monitoring does not create or fund them.
 3. In the admin page, expand **Provider pricing**. Enter the rates from your own
    provider plan. OpenAI uses USD per million input, cached-input and output
    tokens for the configured model. Brave uses USD per thousand successful
@@ -35,7 +35,7 @@ use the selected reporting period.
 Long-running backends evaluate thresholds and deliver due alert emails every
 minute. Serverless deployments must invoke the existing protected
 `POST /api/shopping/jobs` endpoint at least once per minute with
-`Authorization: Bearer <FINANCE_JOB_TOKEN>`. Monitoring is included in that job;
+`Authorization: Bearer <BONDE_JOBS_AUTH_TOKEN>`. Monitoring is included in that job;
 it does not depend on someone keeping the dashboard open. Do not expose the job
 token or provider API keys to the admin browser.
 

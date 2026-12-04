@@ -14,6 +14,8 @@ import {
 /** Isolate counters without disabling rate limiting in the app under test. */
 export function financeTestEnvironment(redisDb: number) {
   const changes = {
+    // Financial scenarios intentionally exercise many operations in a short burst.
+    THROTTLE_LIMIT: '1000',
     REDIS_URL: `redis://localhost:6379/${redisDb}`,
     THROTTLE_STRICT_LIMIT: '1000',
     THROTTLE_STRICT_TTL: '60000',
