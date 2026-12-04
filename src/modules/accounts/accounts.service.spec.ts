@@ -10,7 +10,13 @@ describe('Bank account presentation', () => {
           accountNumber: 'LOCAL_SAMPLE_NUMBER',
         })),
       },
-      financeCustomer: { findUnique: vi.fn(async () => ({ bankAccountNumber: number })) },
+      financeCustomer: {
+        findUnique: vi.fn(async () => ({
+          bankAccountNumber: number,
+          bankStatus: 'READY',
+          bankingProvider: 'paystack',
+        })),
+      },
     };
     return { prisma, service: new AccountsService(prisma as never) };
   };

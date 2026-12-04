@@ -33,24 +33,26 @@ export class ProfilesService {
   async get(userId: string) {
     const profile = await this.prisma.profile.findUnique({
       where: { id: userId },
-      include: { kyc: true, financeCustomer: { select: { bankStatus: true, identityHash: true } } },
+      include: {
+        kyc: true,
+        financeCustomer: { select: { bankStatus: true, identityRef: true, bankingProvider: true } },
+      },
     });
     if (!profile) throw new NotFoundException('Profile not found');
     // Surface the identity-verification flags the app reads without leaking the
     // stored digests: the KYC row itself is dropped, only booleans are added.
     const { kyc, financeCustomer, ...rest } = profile;
-    const verified = financeCustomer?.bankStatus === 'READY';
-    const current = kyc?.provider === 'safe-haven' ? kyc : null;
+    const ref = kyc?.providerRef as { bankIdentityId?: unknown } | null;
+    const verified =
+      financeCustomer?.bankingProvider === 'paystack' &&
+      financeCustomer.bankStatus === 'READY' &&
+      kyc?.provider === 'paystack' &&
+      kyc.status === 'VERIFIED' &&
+      ref?.bankIdentityId === financeCustomer.identityRef;
     return {
       ...rest,
-      bvnVerified:
-        verified &&
-        current?.bvnVerifiedAt != null &&
-        current.bvnHash === financeCustomer?.identityHash,
-      ninVerified:
-        verified &&
-        current?.ninVerifiedAt != null &&
-        current.ninHash === financeCustomer?.identityHash,
+      bvnVerified: verified && !!kyc?.bvnHash && !!kyc?.bvnVerifiedAt,
+      ninVerified: false,
       identityVerified: verified,
     };
   }

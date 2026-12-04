@@ -124,11 +124,7 @@ export class ChatMedia {
   async transcribe(userId: string, chatId: string, id: string) {
     const file = await this.file(userId, chatId, id);
     const c = this.config.get('shopping', { infer: true });
-    if (
-      !c.aiEnabled ||
-      !c.openaiKey ||
-      (this.config.get('nodeEnv') === 'production' && !c.pricingApproved)
-    )
+    if (!c.aiEnabled || !c.openaiKey)
       throw new ServiceUnavailableException('Voice transcription is not configured.');
     if (!file.ready || file.contentType !== 'audio/mp4')
       throw new BadRequestException('Complete a voice upload first');

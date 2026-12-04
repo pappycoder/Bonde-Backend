@@ -1,3 +1,4 @@
+import { retiredPaymentVariables } from './payment-env.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync, rmSync, chmodSync } from 'node:fs';
@@ -144,10 +145,10 @@ test('database, banking, auth and encryption variables cannot be shared', () => 
     'NEXT_PUBLIC_API_URL',
     'DIRECT_URL',
     'SUDO_API_KEY',
-    'SAFE_HAVEN_PRIVATE_KEY',
+    'PAYSTACK_SECRET_KEY',
     'CARD_ENCRYPTION_KEY',
     'SUPABASE_SERVICE_ROLE_KEY',
-    'FINANCE_JOB_TOKEN',
+    'BONDE_JOBS_AUTH_TOKEN',
     'ALLOW_PRODUCTION_SANDBOX',
   ]) {
     assert.throws(() => normalize({ ...base(), shared: { [key]: '' } }), /cannot be shared/);
@@ -230,10 +231,12 @@ function productionSandboxManifest() {
     DIRECT_URL: 'postgresql://postgres:password@db.stage.supabase.co:5432/postgres',
     SUPABASE_URL: m.preview.SUPABASE_URL,
     ALLOW_PRODUCTION_SANDBOX: 'true',
-    FINANCE_ENABLED: 'true',
-    FINANCE_ENVIRONMENT: 'sandbox',
+    BONDE_PAYMENTS_ENABLED: 'true',
+    BONDE_PAYMENTS_ENVIRONMENT: 'sandbox',
+    PAYSTACK_SECRET_KEY: 'sk_test_fixture',
+    PAYSTACK_WEBHOOK_SIGNING_SECRET: 'whsec_fixture',
+    PAYSTACK_DVA_PREFERRED_BANK: 'test-bank',
     SUDO_BASE_URL: 'https://api.sandbox.sudo.cards',
-    SAFE_HAVEN_BASE_URL: 'https://api.sandbox.safehavenmfb.com',
   };
   return m;
 }
@@ -260,11 +263,10 @@ test('removing the production sandbox exception restores database and Auth isola
 });
 test('production sandbox exception refuses live or unspecified provider settings', () => {
   for (const [key, value] of [
-    ['FINANCE_ENVIRONMENT', 'production'],
-    ['FINANCE_ENVIRONMENT', ''],
+    ['BONDE_PAYMENTS_ENVIRONMENT', 'production'],
+    ['BONDE_PAYMENTS_ENVIRONMENT', ''],
     ['SUDO_BASE_URL', 'https://api.sudo.cards'],
     ['SUDO_BASE_URL', ''],
-    ['SAFE_HAVEN_BASE_URL', 'https://api.safehavenmfb.com'],
   ]) {
     const m = productionSandboxManifest();
     m.production[key] = value;
@@ -402,4 +404,64 @@ test('CI reads metadata directly without decrypting or retaining values', async 
     }),
     (error) => /network failure/.test(error.message) && !error.message.includes('secret'),
   );
+});
+
+test('Paystack secrets cannot be shared across environments or exported in a public build', () => {
+  const shared = base();
+  shared.shared.PAYSTACK_SECRET_KEY = 'sk_test_fixture';
+  assert.throws(() => normalize(shared), /Environment-specific/);
+  const publicBuild = base();
+  publicBuild.preview.NEXT_PUBLIC_PAYSTACK_SECRET_KEY = 'sk_test_fixture';
+  assert.throws(() => normalize(publicBuild), /Server credential/);
+});
+
+// Refuse stale pulls/manifests before they can restore old aliases or credentials.
+test('retired payment variables cannot re-enter a manifest', () => {
+  for (const key of Object.keys(retiredPaymentVariables)) {
+    const m = {
+      version: 1,
+      project: { kind: 'backend' },
+      shared: {},
+      preview: { [key]: 'do-not-log-this-value' },
+      production: {},
+    };
+    assert.throws(
+      () => normalize(m),
+      (error) => error.message.includes(key) && !error.message.includes('do-not-log-this-value'),
+    );
+  }
+});
+
+test('Paystack validation applies without a selectable banking provider', () => {
+  const m = productionSandboxManifest();
+  delete m.production.PAYSTACK_SECRET_KEY;
+  assert.throws(() => validateDeployment(m, 'production'), /matching key/);
+  m.production.PAYSTACK_SECRET_KEY = 'sk_live_fixture';
+  assert.throws(() => validateDeployment(m, 'production'), /key does not match/);
+});
+
+test('renamed job and issuer credentials cannot enter a public build', () => {
+  for (const key of [
+    'NEXT_PUBLIC_BONDE_JOBS_AUTH_TOKEN',
+    'NEXT_PUBLIC_SUDO_WEBHOOK_AUTH_TOKEN',
+    'NEXT_PUBLIC_SUDO_API_KEY',
+    'NEXT_PUBLIC_PAYSTACK_WEBHOOK_SIGNING_SECRET',
+  ]) {
+    const m = {
+      version: 1,
+      project: { kind: 'web' },
+      shared: {},
+      preview: { [key]: 'private-value' },
+      production: {},
+    };
+    assert.throws(() => normalize(m), /Server credential/);
+  }
+});
+
+test('Paystack supports verified legacy delivery until a signing secret is configured', () => {
+  const m = productionSandboxManifest();
+  delete m.production.PAYSTACK_WEBHOOK_SIGNING_SECRET;
+  assert.doesNotThrow(() => validateDeployment(m, 'production'));
+  m.production.PAYSTACK_WEBHOOK_SIGNING_SECRET = 'sk_test_wrong-kind';
+  assert.throws(() => validateDeployment(m, 'production'), /WEBHOOK_SIGNING_SECRET/);
 });

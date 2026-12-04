@@ -277,6 +277,8 @@ describe('App (e2e) — rate limiting', () => {
     }
 
     const blocked = await request(server).get('/health/ready').expect(429);
+    expect(Number(blocked.headers['retry-after'])).toBeGreaterThan(0);
+    expect(Number(blocked.headers['retry-after'])).toBeLessThanOrEqual(60);
     expect(blocked.body).toMatchObject({
       statusCode: 429,
       error: 'ThrottlerException',

@@ -4,15 +4,16 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { PaystackClient } from '../finance/paystack.client.js';
 import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { FinanceCapabilities } from '../finance/finance-capabilities.service.js';
-import { SafeHavenClient, object, string } from '../finance/providers.js';
+import { object, string } from '../finance/providers.js';
 
 @Injectable()
 export class BankAccountsService {
   constructor(
-    private readonly client: SafeHavenClient,
+    private readonly client: PaystackClient,
     private readonly capabilities: FinanceCapabilities,
     private readonly prisma: PrismaService,
   ) {}
@@ -71,8 +72,8 @@ export class BankAccountsService {
   async resolve(bankCode: string, accountNumber: string) {
     this.capabilities.assertBanking();
     const data = object(await this.client.resolve(bankCode, accountNumber));
-    const accountName = string(data.accountName);
-    if (!accountName) throw new BadRequestException('Could not verify this bank account');
-    return { accountName, accountNumber };
+    if (data.account_number !== accountNumber)
+      throw new BadRequestException('Bank account mismatch');
+    return { accountName: string(data.account_name), accountNumber };
   }
 }

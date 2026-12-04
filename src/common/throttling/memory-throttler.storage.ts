@@ -1,6 +1,9 @@
 import { ThrottlerStorage } from '@nestjs/throttler';
 import type { ThrottlerStorageRecord } from './redis-throttler.storage.js';
 
+// Nest accepts durations in milliseconds but exposes remaining times in seconds.
+const seconds = (ms: number) => Math.max(0, Math.ceil(ms / 1000));
+
 interface MemoryBucket {
   count: number;
   expiresAt: number;
@@ -36,15 +39,15 @@ export class MemoryThrottlerStorage implements ThrottlerStorage {
     const isBlocked = bucket !== undefined && bucket.blockedUntil > now;
     if (bucket === undefined || (bucket.expiresAt <= now && !isBlocked)) {
       this.buckets.set(bucketKey, { count: 1, expiresAt: now + ttl, blockedUntil: now });
-      return { totalHits: 1, timeToExpire: ttl, isBlocked: false, timeToBlockExpire: 0 };
+      return { totalHits: 1, timeToExpire: seconds(ttl), isBlocked: false, timeToBlockExpire: 0 };
     }
 
     if (isBlocked) {
       return {
         totalHits: limit,
-        timeToExpire: bucket.expiresAt - now,
+        timeToExpire: seconds(bucket.expiresAt - now),
         isBlocked: true,
-        timeToBlockExpire: bucket.blockedUntil - now,
+        timeToBlockExpire: seconds(bucket.blockedUntil - now),
       };
     }
 
@@ -57,9 +60,9 @@ export class MemoryThrottlerStorage implements ThrottlerStorage {
 
     return {
       totalHits: bucket.count,
-      timeToExpire: bucket.expiresAt - now,
+      timeToExpire: seconds(bucket.expiresAt - now),
       isBlocked: hitsExceeded,
-      timeToBlockExpire: hitsExceeded ? blockDuration : 0,
+      timeToBlockExpire: hitsExceeded ? seconds(blockDuration) : 0,
     };
   }
 }

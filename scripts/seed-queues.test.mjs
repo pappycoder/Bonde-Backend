@@ -11,8 +11,7 @@ const manifest = () => ({
   preview: {
     DATABASE_URL: 'postgresql://user:password@db.example/test',
     DIRECT_URL: 'postgresql://user:password@db.example/test',
-    BONDE_JOB_MODE: 'queue',
-    FINANCE_JOB_TOKEN: 'private-machine-credential',
+    BONDE_JOBS_AUTH_TOKEN: 'private-machine-credential',
   },
 });
 test('refuses to send the machine credential to another project', () => {

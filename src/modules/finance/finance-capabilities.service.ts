@@ -1,4 +1,5 @@
-import { cardProgrammes } from './card-programmes.js';
+import { PaystackClient } from './paystack.client.js';
+import { cardProgrammes, defaultCardBrand } from './card-programmes.js';
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { AppConfig } from '../../config/configuration.js';
@@ -7,6 +8,9 @@ import type { Currency } from './finance.types.js';
 @Injectable()
 export class FinanceCapabilities {
   constructor(private readonly config: ConfigService<AppConfig, true>) {}
+  private paystack() {
+    return new PaystackClient(this.config).enabled();
+  }
   get enabled() {
     return this.config.get('finance').enabled;
   }
@@ -22,48 +26,38 @@ export class FinanceCapabilities {
   assertBanking() {
     this.assertEnabled();
     const c = this.config.get('finance');
-    const expectedBase =
-      c.environment === 'production'
-        ? 'https://api.safehavenmfb.com'
-        : 'https://api.sandbox.safehavenmfb.com';
-    if (
-      c.safeHavenBaseUrl !== expectedBase ||
-      !c.safeHavenClientId ||
-      !c.safeHavenIssuer ||
-      !c.safeHavenPrivateKey
-    )
-      throw new ServiceUnavailableException('Bank account lookup is not configured');
+    if (!this.paystack())
+      throw new ServiceUnavailableException('Paystack banking is not configured or approved');
   }
   view() {
     const c = this.config.get('finance');
+    const bankConfigured = this.paystack();
     const environmentValid =
-      c.environment === 'production'
-        ? c.sudoBaseUrl === 'https://api.sudo.cards' &&
-          c.safeHavenBaseUrl === 'https://api.safehavenmfb.com'
-        : c.sudoBaseUrl === 'https://api.sandbox.sudo.cards' &&
-          c.safeHavenBaseUrl === 'https://api.sandbox.safehavenmfb.com';
+      c.sudoBaseUrl ===
+      (c.environment === 'production'
+        ? 'https://api.sudo.cards'
+        : 'https://api.sandbox.sudo.cards');
     const configured =
       c.enabled &&
       environmentValid &&
       !!c.sudoKey &&
       !!c.sudoBusinessId &&
       !!c.sudoWebhookToken &&
-      !!c.safeHavenClientId &&
-      !!c.safeHavenIssuer &&
-      !!c.safeHavenPrivateKey &&
-      !!c.safeHavenBankCode &&
-      !!c.treasuryAccountNumber &&
+      bankConfigured &&
       !!c.jobToken &&
-      c.incomingFeeBearer !== 'unknown' &&
       c.feesVerified &&
       c.treasuryVerified;
     const programmes = cardProgrammes(c, 'NGN').filter(
       (p) => p.brand && p.fundingSourceId && p.settlementId,
     );
-    const defaultProgramme = programmes.find((p) => p.brand === c.ngnBrand) ?? programmes[0];
+    const defaultProgramme = programmes[0];
     const ngn = configured && c.ngnEnabled && programmes.length > 0;
     // USD stays gated: a rate endpoint is not an executable, guaranteed two-way FX contract.
     return {
+      bankingProvider: 'paystack',
+      bankSetup: 'BVN_BANK_ACCOUNT',
+      depositFeeBearer: c.paystackDepositFeeBearer ?? 'business',
+      withdrawalFeeMode: 'PAYSTACK_BANDS',
       cardControlsVersion: 2,
       normalClosureSupported: false,
       enabled: c.enabled,
@@ -74,17 +68,19 @@ export class FinanceCapabilities {
         NGN: {
           enabled: ngn,
           issueFee: defaultProgramme?.issueFee ?? c.ngnIssueFee,
-          defaultBrand: defaultProgramme?.brand ?? c.ngnBrand,
+          defaultBrand: defaultCardBrand.NGN,
           programmes: ngn ? programmes.map(({ brand, issueFee }) => ({ brand, issueFee })) : [],
         },
         USD: {
           enabled: false,
+          defaultBrand: defaultCardBrand.USD,
+          programmes: cardProgrammes(c, 'USD').map(({ brand, issueFee }) => ({ brand, issueFee })),
           issueFee: c.usdIssueFee,
           reason: 'USD_PROGRAMME_VALIDATION_REQUIRED',
         },
       },
       fx: { enabled: false, reason: 'EXECUTABLE_TWO_WAY_FX_NOT_VERIFIED' },
-      withdrawalFee: c.withdrawalFee,
+
       markup: '0.00',
     };
   }

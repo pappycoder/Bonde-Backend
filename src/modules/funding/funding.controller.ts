@@ -41,7 +41,7 @@ import {
 
 import { BankAccountsService } from './bank-accounts.service.js';
 
-/** Safe Haven recipient, deposit and budgeting presentation. */
+/** Verified recipient, deposit and budgeting presentation. */
 @ApiTags('wallet')
 @ApiBearerAuth('access-token')
 @Controller('wallet')
@@ -143,12 +143,16 @@ export class FundingController {
     const account = await this.prisma.financeCustomer.findUnique({
       where: { userId: principal.userId },
     });
-    if (!account?.bankAccountNumber || account.bankStatus !== 'READY')
+    if (
+      !account?.bankAccountNumber ||
+      account.bankStatus !== 'READY' ||
+      account.bankingProvider !== 'paystack'
+    )
       throw new BadRequestException('Complete banking verification to receive deposits');
     return {
       accountNumber: account.bankAccountNumber,
       accountName: account.bankAccountName,
-      bankName: 'Safe Haven MFB',
+      bankName: account.bankName ?? 'Paystack',
       currency: 'NGN',
       isPermanent: true,
       expiresAt: null,

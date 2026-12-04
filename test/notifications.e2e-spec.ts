@@ -3,7 +3,7 @@ import { NotificationStatus, NotificationType } from '@prisma/client';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ConfigService } from '@nestjs/config';
 import { FinanceEvents } from '../src/modules/finance/finance-events.service.js';
-import { SafeHavenClient } from '../src/modules/finance/providers.js';
+import { PaystackClient } from '../src/modules/finance/paystack.client.js';
 import {
   bootFinanceE2EApp,
   seedFinanceFunds,
@@ -27,29 +27,29 @@ describe('Notifications (self-service e2e)', () => {
     ctx = await bootFinanceE2EApp({
       overrides: [
         {
-          token: SafeHavenClient,
+          token: PaystackClient,
           useValue: {
-            call: async (path: string) => {
-              if (path !== '/transfers/tqs') throw new Error('Unexpected provider call');
-              return {
-                _id: 'verified-deposit',
-                sessionId: 'verified-session',
-                status: 'Completed',
-                type: 'Inwards',
-                account: 'test-bank-account',
-                creditAccountNumber: '8061234567',
-                amount: 100,
-                fees: 0,
-                vat: 0,
-                stampDuty: 0,
-              };
-            },
+            domain: 'test',
+            call: async () => ({
+              id: 123,
+              reference: 'verified-deposit',
+              domain: 'test',
+              status: 'success',
+              currency: 'NGN',
+              amount: 10000,
+              fees: 0,
+              customer: { customer_code: 'CUS_notifications' },
+              authorization: {
+                channel: 'dedicated_nuban',
+                receiver_bank_account_number: '8061234567',
+              },
+            }),
           },
         },
       ],
     });
     const config = ctx.app.get(ConfigService);
-    config.set('finance', { ...config.get('finance'), incomingFeeBearer: 'sender' });
+    config.set('finance', { ...config.get('finance'), paystackDepositFeeBearer: 'business' });
     await truncateAll(ctx.prisma);
     await seedBaseFixtures(ctx.prisma);
     await seedFinanceFunds(ctx);
@@ -142,14 +142,16 @@ describe('Notifications (self-service e2e)', () => {
     await ctx.prisma.financeCustomer.create({
       data: {
         userId: SEED_USER_ID,
-        bankAccountId: 'test-bank-account',
+        bankAccountId: 'paystack:test-bank-account',
+        paystackCustomerCode: 'CUS_notifications',
+        bankingProvider: 'paystack',
         bankAccountNumber: '8061234567',
         bankStatus: 'READY',
       },
     });
     const events = ctx.app.get(FinanceEvents);
     for (const deliveryId of ['first', 'duplicate']) {
-      await events.receive('safe-haven', 'account.credit', 'verified-deposit', {
+      await events.receive('paystack', 'charge.success', 'verified-deposit', {
         sessionId: 'verified-session',
         deliveryId,
       });
@@ -158,7 +160,7 @@ describe('Notifications (self-service e2e)', () => {
     const res = await ctx.http.get('/notifications').expect(200);
     const deposits = res.body.items.filter(
       (row: { metadata: { reference?: string } }) =>
-        row.metadata?.reference === 'deposit:verified-deposit',
+        row.metadata?.reference === 'paystack:deposit:123',
     );
     expect(deposits).toHaveLength(1);
     expect(deposits[0]).toMatchObject({

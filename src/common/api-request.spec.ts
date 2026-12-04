@@ -1,13 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeApiRequest, isRetiredPollingRequest } from './api-request.js';
+import {
+  normalizeApiRequest,
+  isRetiredPollingRequest,
+  isRetiredProviderCallback,
+} from './api-request.js';
 
 describe('serverless rewrite normalization', () => {
+  it('rejects retired callbacks while preserving the two active providers', () => {
+    expect(isRetiredProviderCallback('/api/finance/webhooks/retired-provider')).toBe(true);
+    expect(isRetiredProviderCallback('/api/billing/webhooks/retired-provider')).toBe(true);
+    expect(isRetiredProviderCallback('/api/finance/webhooks/paystack?delivery=1')).toBe(false);
+    expect(isRetiredProviderCallback('/api/finance/webhooks/sudo')).toBe(false);
+    expect(isRetiredProviderCallback('/api/finance/operations')).toBe(false);
+  });
   it('retires only legacy polling requests in queue mode', () => {
-    expect(isRetiredPollingRequest('POST', '/api/finance/jobs', 'queue')).toBe(true);
-    expect(isRetiredPollingRequest('POST', '/api/shopping/jobs', 'queue')).toBe(true);
-    expect(isRetiredPollingRequest('POST', '/api/finance/jobs', 'polling')).toBe(false);
-    expect(isRetiredPollingRequest('POST', '/api/jobs/seed', 'queue')).toBe(false);
-    expect(isRetiredPollingRequest('GET', '/api/finance/jobs', 'queue')).toBe(false);
+    expect(isRetiredPollingRequest('POST', '/api/finance/jobs')).toBe(true);
+    expect(isRetiredPollingRequest('POST', '/api/shopping/jobs')).toBe(true);
+    expect(isRetiredPollingRequest('POST', '/api/jobs/seed')).toBe(false);
+    expect(isRetiredPollingRequest('GET', '/api/finance/jobs')).toBe(false);
   });
   it('removes private routing data without changing client query parameters', () => {
     const request = {

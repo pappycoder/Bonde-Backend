@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import { BillingService } from '../src/modules/billing/billing.service.js';
 import { billingDate } from '../src/modules/billing/billing.catalog.js';
-import { SafeHavenCheckout } from '../src/modules/billing/safe-haven-checkout.service.js';
+import { PaystackCheckout } from '../src/modules/billing/paystack-checkout.service.js';
 import { StorageService } from '../src/common/storage/storage.service.js';
 import { ChatAgent } from '../src/modules/chats/chat-agent.js';
 import { QueueJobs } from '../src/common/jobs/queue-jobs.service.js';
@@ -18,7 +18,7 @@ import {
 import { bootFinanceE2EApp, seedFinanceFunds, financeTestEnvironment } from './finance-fixtures.js';
 const restore = financeTestEnvironment(13);
 afterAll(restore);
-describe('Safe Haven bank-transfer payments, annual allowances and private chat files', () => {
+describe('Paystack bank-transfer payments, annual allowances and private chat files', () => {
   let ctx: BootedE2EApp;
   beforeEach(async () => {
     ctx = await bootFinanceE2EApp();
@@ -48,10 +48,11 @@ describe('Safe Haven bank-transfer payments, annual allowances and private chat 
     return response.body.id as string;
   }
   it('verifies bank-transfer money exactly once across callback/reconcile races without debiting the wallet', async () => {
-    const provider = ctx.app.get(SafeHavenCheckout);
+    const provider = ctx.app.get(PaystackCheckout);
     vi.spyOn(provider, 'enabled').mockReturnValue(true);
     vi.spyOn(provider, 'checkout').mockReturnValue({
-      referenceCode: 'safe-haven-checkout',
+      provider: 'paystack',
+      authorizationUrl: 'https://checkout.paystack.com/fixture',
     } as never);
     const id = await order('starter-10', 'BANK_TRANSFER');
     const pending = await ctx.http
@@ -59,29 +60,25 @@ describe('Safe Haven bank-transfer payments, annual allowances and private chat 
       .send({ passcode: '1234' })
       .expect(201);
     expect(pending.body.status).toBe('PENDING');
-    expect(pending.body.checkout.referenceCode).toBe('safe-haven-checkout');
+    expect(pending.body.checkout.authorizationUrl).toBe('https://checkout.paystack.com/fixture');
     expect(await ctx.prisma.financeJournal.count({ where: { reference: `billing:${id}` } })).toBe(
       0,
     );
     vi.spyOn(provider, 'verify').mockResolvedValue({
-      id: '999240261202123456123456789012',
+      id: 'paystack:9010',
       reference: `bonde-billing-${id}`,
       amount: '5000.00',
       currency: 'NGN',
       successful: true,
     });
     await ctx.http
-      .post('/billing/webhooks/safe-haven')
+      .post('/billing/webhooks/paystack')
       .set('x-webhook-token', 'invalid-token')
       .send({ data: { referenceCode: `bonde-billing-${id}` } })
-      .expect(401);
+      .expect(404);
     await Promise.all([
       ctx.http.post(`/billing/orders/${id}/reconcile`).send({}).expect(201),
-      ctx.http
-        .post('/billing/webhooks/safe-haven')
-
-        .send({ data: { referenceCode: `bonde-billing-${id}` } })
-        .expect(200),
+      ctx.app.get(BillingService).providerEvent(`bonde-billing-${id}`),
     ]);
     expect(await ctx.prisma.financeJournal.count({ where: { reference: `billing:${id}` } })).toBe(
       1,
@@ -101,15 +98,16 @@ describe('Safe Haven bank-transfer payments, annual allowances and private chat 
     await ctx.http.post(`/billing/orders/${id}/reconcile`).send({}).expect(404);
   });
   it('rejects a mismatched external settlement and preserves an uncertain checkout for recovery', async () => {
-    const provider = ctx.app.get(SafeHavenCheckout);
+    const provider = ctx.app.get(PaystackCheckout);
     vi.spyOn(provider, 'enabled').mockReturnValue(true);
     vi.spyOn(provider, 'checkout').mockReturnValue({
-      referenceCode: 'safe-haven-checkout',
+      provider: 'paystack',
+      authorizationUrl: 'https://checkout.paystack.com/fixture',
     } as never);
     const id = await order('starter-10', 'BANK_TRANSFER');
     await ctx.http.post(`/billing/orders/${id}/confirm`).send({ passcode: '1234' }).expect(201);
     vi.spyOn(provider, 'verify').mockResolvedValue({
-      id: '999240261202123456123456789012',
+      id: 'paystack:9010',
       reference: `bonde-billing-${id}`,
       amount: '1.00',
       currency: 'NGN',
@@ -167,10 +165,11 @@ describe('Safe Haven bank-transfer payments, annual allowances and private chat 
     expect(await billing.nextAnnualCreditAt()).toEqual(billingDate(anchor, 3));
   });
   it('does not turn a pending bank-transfer Premium checkout into a second wallet charge', async () => {
-    const provider = ctx.app.get(SafeHavenCheckout);
+    const provider = ctx.app.get(PaystackCheckout);
     vi.spyOn(provider, 'enabled').mockReturnValue(true);
     vi.spyOn(provider, 'checkout').mockReturnValue({
-      referenceCode: 'safe-haven-checkout',
+      provider: 'paystack',
+      authorizationUrl: 'https://checkout.paystack.com/fixture',
     } as never);
     const external = await order('premium-annual', 'BANK_TRANSFER');
     await ctx.http
@@ -187,7 +186,7 @@ describe('Safe Haven bank-transfer payments, annual allowances and private chat 
       ).balance.toFixed(2),
     ).toBe('200000.00');
     vi.spyOn(provider, 'verify').mockResolvedValue({
-      id: '999240261202123456123456789013',
+      id: 'paystack:9013',
       reference: `bonde-billing-${external}`,
       amount: '72000.00',
       currency: 'NGN',
@@ -278,12 +277,12 @@ describe('Safe Haven bank-transfer payments, annual allowances and private chat 
       .send({})
       .expect(400);
   });
-  it('transcribes an owned recording once, caches its transcript, and removes private audio on discard', async () => {
+  it('transcribes in production without a pricing flag, caches its transcript, and removes private audio on discard', async () => {
     const c = ctx.app.get(ConfigService);
+    c.set('nodeEnv', 'production');
     c.set('shopping', {
       ...c.get('shopping'),
       aiEnabled: true,
-      pricingApproved: true,
       openaiKey: 'test-only',
       transcriptionModel: 'gpt-transcribe',
     });

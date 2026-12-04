@@ -1,3 +1,4 @@
+import { PaystackBanking } from './paystack-banking.service.js';
 import { FinancePolicy } from './finance-policy.service.js';
 import { FinanceRetirement } from './finance-retirement.service.js';
 import { projectAllocationReturn } from './finance-projections.js';
@@ -12,7 +13,7 @@ import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { LedgerService } from './ledger.service.js';
 import { FinanceWorker } from './finance-worker.service.js';
-import { SafeHavenClient, SudoClient, object, string, ProviderError } from './providers.js';
+import { SudoClient, object, string, ProviderError } from './providers.js';
 import { amountOf, cardKey, holdKey, systemKey, walletKey } from './finance.types.js';
 
 @Injectable()
@@ -20,7 +21,7 @@ export class FinanceEvents {
   constructor(
     private readonly prisma: PrismaService,
     private readonly ledger: LedgerService,
-    private readonly safe: SafeHavenClient,
+    private readonly paystack: PaystackBanking,
     private readonly sudo: SudoClient,
     private readonly worker: FinanceWorker,
     private readonly config: ConfigService<AppConfig, true>,
@@ -81,9 +82,30 @@ export class FinanceEvents {
   private async processEvent(event: FinanceInbox, processFollowUps = false) {
     try {
       const ref = event.payload as Record<string, string>;
-      if (event.provider === 'safe-haven')
-        await this.bankEvent(event.id, event.eventType, ref.id, ref.sessionId, processFollowUps);
-      else await this.sudoEvent(event.id, event.eventType, ref.id);
+      if (event.provider === 'paystack') {
+        if (!this.paystack) throw new ProviderError(false, 503);
+        if (['charge.dispute.create', 'refund.processed'].includes(event.eventType)) {
+          await this.paystack.risk(ref.id);
+          await this.prisma.financeInbox.update({
+            where: { id: event.id },
+            data: { status: 'REVIEW', errorCode: 'PAYSTACK_FUNDS_REVIEW_REQUIRED' },
+          });
+          return;
+        }
+        if (event.eventType === 'charge.success') await this.paystack.deposit(ref.id);
+        else if (event.eventType.startsWith('transfer.'))
+          await this.worker.reconcilePaystackWithdrawal(ref.id);
+        else await this.paystack.identityEvent(event.eventType, { customer_code: ref.id });
+        await this.prisma.financeInbox.update({
+          where: { id: event.id },
+          data: { status: 'PROCESSED', errorCode: null },
+        });
+      } else if (event.provider === 'sudo') await this.sudoEvent(event.id, event.eventType, ref.id);
+      else
+        await this.prisma.financeInbox.update({
+          where: { id: event.id },
+          data: { status: 'REVIEW', errorCode: 'RETIRED_PROVIDER_REQUIRES_RECONCILIATION' },
+        });
     } catch (error) {
       await this.prisma.financeInbox.update({
         where: { id: event.id },
@@ -93,106 +115,6 @@ export class FinanceEvents {
         },
       });
     }
-  }
-  private async bankEvent(
-    inboxId: string,
-    type: string,
-    id: string,
-    sessionId?: string,
-    processFollowUps = false,
-  ) {
-    if (!sessionId) throw new ProviderError(true, 400);
-    const data = object(await this.safe.call('/transfers/tqs', 'POST', { sessionId }));
-    if (data._id !== id || data.sessionId !== sessionId) throw new ProviderError(true, 400);
-    if (type === 'account.credit') {
-      if (data.status !== 'Completed' || data.type !== 'Inwards' || data.isReversed === true)
-        throw new ProviderError(true, 400);
-      const customer = await this.prisma.financeCustomer.findFirst({
-        where: { bankAccountNumber: string(data.creditAccountNumber), bankStatus: 'READY' },
-      });
-      if (!customer) throw new ProviderError(true, 404);
-      if (data.account !== customer.bankAccountId) throw new ProviderError(true, 400);
-      const gross = amountOf(String(data.amount));
-      const fees = new Prisma.Decimal(String(data.fees ?? 0))
-        .add(String(data.vat ?? 0))
-        .add(String(data.stampDuty ?? 0));
-      if (!fees.isFinite() || fees.lt(0) || fees.decimalPlaces() > 2)
-        throw new ProviderError(true, 400);
-      const bearer = this.config.get('finance').incomingFeeBearer;
-      if (bearer === 'unknown') throw new ProviderError(true, 409);
-      const amount = amountOf((bearer === 'recipient' ? gross.sub(fees) : gross).toString());
-      await this.prisma.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT id FROM profiles WHERE id=${customer.userId}::uuid FOR UPDATE`;
-        const reference = `deposit:${id}`;
-        if (!(await tx.financeJournal.findUnique({ where: { reference } }))) {
-          await this.ledger.post(tx, reference, 'Verified bank deposit', [
-            {
-              key: systemKey('bank-clearing', 'NGN'),
-              kind: 'CLEARING',
-              currency: 'NGN',
-              amount: amount.negated(),
-            },
-            {
-              key: walletKey(customer.userId, 'NGN'),
-              userId: customer.userId,
-              kind: 'WALLET',
-              currency: 'NGN',
-              amount,
-            },
-          ]);
-          await this.project(tx, customer.userId, 'DEPOSIT', amount, 'NGN', `deposit:${id}`, null, {
-            gross: gross.toFixed(2),
-            fee: bearer === 'recipient' ? fees.toFixed(2) : '0.00',
-          });
-          await tx.financeOperation.create({
-            data: {
-              id: randomUUID(),
-              userId: customer.userId,
-              idempotencyKey: `sweep:${id}`,
-              fingerprint: `sweep:${id}`,
-              kind: 'SWEEP',
-              currency: 'NGN',
-              amount,
-              request: {
-                sourceAccountNumber: customer.bankAccountNumber,
-                treasuryAccountNumber: this.config.get('finance').treasuryAccountNumber,
-                bankCode: this.config.get('finance').safeHavenBankCode,
-              },
-            },
-          });
-        }
-        await tx.financeInbox.update({ where: { id: inboxId }, data: { status: 'PROCESSED' } });
-      });
-      if (processFollowUps) {
-        const sweep = await this.prisma.financeOperation.findUnique({
-          where: {
-            userId_idempotencyKey: { userId: customer.userId, idempotencyKey: `sweep:${id}` },
-          },
-        });
-        if (sweep?.status === 'QUEUED') await this.worker.process(sweep.id);
-      }
-    } else if (type === 'account.debit') {
-      const op = await this.prisma.financeOperation.findFirst({
-        where: { id: string(data.paymentReference), kind: { in: ['WITHDRAW', 'SWEEP'] } },
-      });
-      if (!op) throw new ProviderError(true, 404);
-      if (op.kind === 'SWEEP') {
-        await this.worker.settleSweep(op, data);
-        await this.prisma.financeInbox.update({
-          where: { id: inboxId },
-          data: { status: 'PROCESSED' },
-        });
-        return;
-      }
-      // Callback and background recovery use the same verified settlement path.
-      await this.worker.settleWithdrawal(op, data);
-      if (data.status !== 'Completed' && data.status !== 'Failed' && data.status !== 'Canceled')
-        throw new ProviderError(false, 202);
-      await this.prisma.financeInbox.update({
-        where: { id: inboxId },
-        data: { status: 'PROCESSED' },
-      });
-    } else throw new ProviderError(true, 400);
   }
   private async sudoEvent(inboxId: string, type: string, id: string) {
     if (type === 'authorization.declined') {

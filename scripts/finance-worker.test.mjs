@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { runJobs, workerOrigin } from './finance-worker.mjs';
 
-test('refuses to start a polling loop when queue mode is enabled', () => {
+test('refuses to start a polling loop without relying on an env switch', () => {
   const script = new URL('./finance-worker.mjs', import.meta.url).pathname;
   const result = spawnSync(process.execPath, [script], {
-    env: { ...process.env, BONDE_JOB_MODE: 'queue' },
+    env: { ...process.env },
     encoding: 'utf8',
   });
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /Queue mode is enabled/);
+  assert.match(result.stderr, /Polling runner retired/);
 });
 
 test('rejects credentials, remote HTTP and paths before sending the job token', () => {

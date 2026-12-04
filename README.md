@@ -76,19 +76,14 @@ serverless lifetimes are not reliable job runners. Keep background jobs enabled
 on a long-running deployment; `BONDE_ENABLE_BACKGROUND_JOBS=true` is an explicit
 opt-in for environments that need those timers.
 
-Finance commands attempt their operation during the initiating request. Provider
-event callbacks also process their own persisted inbox event before responding;
-verified deposits attempt their queued treasury sweep in that same request.
-Transient callback failures return 503 with a durable `RETRY` inbox record.
-This avoids waiting for the next polling tick on the normal finance path.
-Keep recovery scheduling until durable event delivery is configured: an
-interrupted callback, missing provider callback, pending operation, scheduled
-reminder, renewal or expiry cleanup still needs a later invocation. Disabling
-the runner alone is not a complete migration to event-driven processing.
-
-Vercel Queues support is available through `BONDE_JOB_MODE=queue`. See
-[the queue rollout guide](docs/vercel-queues.md) to deploy the private consumer,
-seed existing work, and retire the external polling runner safely.
+Finance commands attempt their operation during the initiating request. Verified
+provider callbacks process their persisted inbox event before responding; transient
+failures retain a durable recovery record. Vercel Queues is the fixed dispatch mode
+in region `iad1`, covering interrupted operations, chat recovery, reminders, renewals,
+card expiry and monitoring. No polling runner or process timer is started.
+See [the queue rollout guide](docs/vercel-queues.md) to deploy the private consumer,
+seed existing work and verify delivery. Financial database environment checks run
+independently of job scheduling.
 
 **Auth (BFF over Supabase):** registration and password recovery are brokered by
 this API against Supabase Auth so clients never hold the service-role key.
@@ -135,8 +130,7 @@ null, and the deletion is recorded in the audit log.
 
 Use [`.env.example`](./.env.example) for the minimal setup and
 [advanced settings](docs/environment-advanced.md) for optional overrides and production
-finance controls. [AI shopping](docs/ai-shopping.md) covers OpenAI, Brave, Safe Haven
-and the explicit `pnpm smoke:shopping --phone=<test-number>` command. Key variables:
+finance controls. [AI shopping](docs/ai-shopping.md) covers OpenAI, Brave and the explicit product-only `pnpm smoke:shopping -- --products-only` command. Key variables:
 
 | Variable | Required | Description |
 | --- | :---: | --- |
@@ -292,3 +286,7 @@ failed attempts require a fresh sign-in because challenges are single-use.
 See [the mobile flow audit](../Bonde-Mobile/docs/flow-wiring-audit.md) for
 scope, regression coverage and the distinction between automated tests and live
 provider/device verification. AI and payment integration changes are excluded.
+
+### Paystack banking + Sudo issuing
+
+See [Paystack + Sudo setup and operations](docs/paystack-sudo.md) for the new provider selection, dedicated deposit accounts, BVN/linked-bank verification, withdrawals, bank-transfer billing, fee policy, secure callbacks, migration and production activation gates. Historical retired-provider records remain read-only and must be reconciled before cutover.

@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { ServicePurchases } from '../src/modules/finance/service-purchases.service.js';
-import { SafeHavenVasClient } from '../src/modules/finance/safe-haven-vas.client.js';
+import { ServiceProviderClient } from '../src/modules/finance/service-provider.client.js';
 import { LedgerService } from '../src/modules/finance/ledger.service.js';
 import { PasscodeService } from '../src/modules/passcode/passcode.service.js';
 import { walletKey } from '../src/modules/finance/finance.types.js';
@@ -47,7 +47,7 @@ describe('Authorized service purchases (e2e)', () => {
     transactionId: 'provider-receipt',
   }));
   const provider = {
-    name: 'SAFE_HAVEN',
+    name: 'TEST_SUPPLIER',
     assertEnabled: vi.fn(),
     assertPurchasesEnabled: vi.fn(),
     environment: 'sandbox',
@@ -58,7 +58,7 @@ describe('Authorized service purchases (e2e)', () => {
     requery,
   };
   beforeAll(async () => {
-    ctx = await bootE2EApp({ overrides: [{ token: SafeHavenVasClient, useValue: provider }] });
+    ctx = await bootE2EApp({ overrides: [{ token: ServiceProviderClient, useValue: provider }] });
     service = ctx.app.get(ServicePurchases);
     service.onModuleDestroy();
     const config = ctx.app.get(ConfigService);
@@ -186,7 +186,7 @@ describe('Authorized service purchases (e2e)', () => {
     expect((await service.order(SEED_USER_ID, order.id)).status).toBe('FAILED');
     expect(await available()).toBe('10000.00');
   });
-  it('preserves old provider receipts and refuses to execute old quotes with Safe Haven', async () => {
+  it('preserves old provider receipts and refuses to execute old quotes with Paystack', async () => {
     const { order, quote: q } = await buy();
     await ctx.prisma.serviceOrder.update({
       where: { id: order.id },
@@ -245,11 +245,11 @@ describe('Authorized service purchases (e2e)', () => {
       data: { provider: 'VTPASS', status: 'PENDING' },
     });
     const migration = readFileSync(
-      'prisma/migrations/20261106000000_safe_haven_services/migration.sql',
+      'prisma/migrations/20261204120000_paystack_banking/migration.sql',
       'utf8',
     );
     const guard = migration.match(/DO \$\$ BEGIN[\s\S]*?END \$\$;/)![0];
-    await expect(ctx.prisma.$executeRawUnsafe(guard)).rejects.toThrow('Reconcile all VTpass');
+    await expect(ctx.prisma.$executeRawUnsafe(guard)).rejects.toThrow('Reconcile pending legacy');
     expect(await available()).toBe('9000.00');
     await ctx.prisma.serviceOrder.update({ where: { id: order.id }, data: { status: 'FAILED' } });
     await expect(ctx.prisma.$executeRawUnsafe(guard)).resolves.toBeDefined();

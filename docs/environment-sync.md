@@ -146,7 +146,7 @@ to use the staging database/Auth and sandbox payment configuration. CI still
 requires all quality checks, a matching runtime/migration database, a target
 build, migrations and smoke checks before publication.
 
-This flag requires `FINANCE_ENVIRONMENT=sandbox`, explicit Sudo and Safe Haven
+This flag requires `BONDE_PAYMENTS_ENVIRONMENT=sandbox`, explicit Sudo and Paystack
 sandbox base URLs. Live or
 unspecified provider settings are rejected. The flag cannot be shared and the
 committed template leaves it empty. `prepare` emits a development notice in CI.

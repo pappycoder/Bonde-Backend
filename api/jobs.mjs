@@ -1,10 +1,11 @@
+import { QUEUE_REGION } from '../dist/common/jobs/job-defaults.js';
 import { QueueClient } from '@vercel/queue';
 import Redis from 'ioredis';
 import { createQueueConsumer } from '../dist/common/jobs/queue-consumer.js';
 import { queueGeneration } from '../dist/common/jobs/queue-generation.js';
 
 const queue = new QueueClient({
-  region: process.env.BONDE_QUEUE_REGION || 'iad1',
+  region: QUEUE_REGION,
 });
 let redis;
 async function currentGeneration() {
@@ -37,7 +38,7 @@ const consume = createQueueConsumer(
     });
     return app.get(QueueDispatcher);
   },
-  () => process.env.BONDE_JOB_MODE === 'queue',
+  () => true,
   currentGeneration,
 );
 

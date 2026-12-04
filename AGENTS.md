@@ -297,7 +297,7 @@ A NestJS 12 (ESM) REST API serving both the Bonde admin dashboard and mobile app
   leaked. Modules: `accounts/`, `wallets/`, `cards/`, `chats/`,
   `transactions/` (transactions + approvals), `thresholds/`, `biometrics/`.
 - **Accounts and wallet metadata are provisioned at email verification.**
-  `GET /api/account` displays the real Safe Haven deposit number only after banking
+  `GET /api/account` displays the real Paystack deposit number only after banking
   setup. `GET /api/wallet` presents the NGN ledger balance, allocations and holds.
   Both are read-only; historical/sample balance columns are never monetary authority.
 - **Cards**: read-only owned Sudo cards at `/api/cards`, with allocation balances,
@@ -342,15 +342,15 @@ A NestJS 12 (ESM) REST API serving both the Bonde admin dashboard and mobile app
   **Audit-only** (plain `AuditLogService.record`, no notification): admin CRUD,
   auth provisioning, chats, card lock/category/merchant sub-actions.
 
-## Sudo cards and Safe Haven banking
+## Sudo cards and Paystack banking
 - `src/modules/finance/` owns every financial mutation. Commands use a server-verified
   passcode proof bound to the exact payload, an idempotency key and a balanced ledger.
 - `GET /account`, `/wallet`, `/cards`, `/transactions` and `/approvals` are presentation
   APIs. There are no financial CRUD or raw credential endpoints. Wallet/card amounts
   come from `FinanceAccount`; old wallet balances remain historical data only.
-- Safe Haven provides verified NGN deposit subaccounts and bank transfers. Sudo provides
+- Paystack provides verified NGN dedicated deposit accounts and bank transfers. Sudo provides
   virtual cards, authorization decisions and scoped secure display sessions. Configure
-  provider credentials and validation gates as documented in `docs/sudo-safehaven.md`.
+  provider credentials and validation gates as documented in `docs/paystack-sudo.md`.
 - All existing mobile financial screens use this flow without a build-time switch.
   Cards hold separate allocations; explicit operations allocate or return funds.
 - Chat purchase proposals hand off to funded virtual cards for merchant checkout.
@@ -399,7 +399,7 @@ A NestJS 12 (ESM) REST API serving both the Bonde admin dashboard and mobile app
   block a key only when its count **EXCEEDS** the `limit` (`count > limit`) —
   hitting exactly `limit` is allowed — matching `@nestjs/throttler` ("blocked
   if it exceeds"). The default throttler blocks only while
-  `THROTTLE_BLOCK_DURATION > 0`; the rate-limit e2e sets it explicitly (limit 3
+  `THROTTLE_BLOCK_DURATION > 0` (default 60,000 ms); the rate-limit e2e sets it explicitly (limit 3
   ⇒ requests 1–3 pass, #4 is 429).
 
 ## Swagger / OpenAPI docs
@@ -458,7 +458,7 @@ src/
     crud/          generic admin data-grid (registry + /admin/:resource)
     accounts/      read-only account presentation (1:1 via unique Account.userId)
     wallets/       read-only ledger wallet presentation
-    finance/       Sudo/Safe Haven providers, ledger, commands, identity, events,
+    finance/       Sudo/Paystack providers, ledger, commands, identity, events,
                    authorization, durable workers and reconciliation
     funding/       verified saved recipients, deposit account and budget presentation
     cards/         read-only Sudo card presentation and plan access
