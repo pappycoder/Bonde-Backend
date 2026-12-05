@@ -144,19 +144,16 @@ export class PaystackClient {
   async banks() {
     const load = async () => {
       const result: Array<{ name: string; code: string }> = [];
-      for (let page = 1; page <= 20; page++) {
-        const rows = await this.call(
-          `/bank?country=nigeria&currency=NGN&perPage=100&use_cursor=false&page=${page}`,
-        );
-        if (!Array.isArray(rows)) throw new ProviderError(false, 502);
-        for (const b of rows.map(object)) {
-          if (typeof b.name !== 'string' || typeof b.code !== 'string')
-            throw new ProviderError(false, 502);
-          if (!result.some((v) => v.code === b.code)) result.push({ name: b.name, code: b.code });
-        }
-        if (rows.length < 100) return result;
+      // Without cursor pagination Paystack returns the complete catalog and
+      // ignores page numbers. Do not repeatedly request the same full list.
+      const rows = await this.call('/bank?country=nigeria&currency=NGN&use_cursor=false');
+      if (!Array.isArray(rows) || rows.length > 10000) throw new ProviderError(false, 502);
+      for (const b of rows.map(object)) {
+        if (typeof b.name !== 'string' || typeof b.code !== 'string')
+          throw new ProviderError(false, 502);
+        if (!result.some((v) => v.code === b.code)) result.push({ name: b.name, code: b.code });
       }
-      throw new ProviderError(false, 502);
+      return result;
     };
     return this.cache
       ? this.cache.getOrSet(`paystack:banks:${this.domain}`, 86400000, load)

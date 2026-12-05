@@ -143,7 +143,8 @@ to the wallet. Checkout references and provider transaction identifiers cannot b
 Webhook HMAC-SHA512 verification uses exact raw request bytes and constant-time comparison.
 Never persist full callback bodies. The finance inbox stores references only; existing Vercel
 Queues resume transient work. No polling runner, interval, root-route ping, or new SDK is
-introduced. The bank catalog uses the shared cache with a one-day TTL and bounded pagination.
+introduced. The bank catalog uses one complete non-cursor request with a one-day cache TTL
+and a bounded result size; page numbers are not used with the unpaginated provider response.
 
 After an unknown account-assignment/checkout/transfer response, reconcile first. Never reset
 PROCESSING/UNKNOWN, create a new transfer reference, or repeat a money-moving POST merely

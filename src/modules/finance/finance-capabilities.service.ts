@@ -25,7 +25,6 @@ export class FinanceCapabilities {
   /** Bank lookups do not require a configured card issuer or card programme. */
   assertBanking() {
     this.assertEnabled();
-    const c = this.config.get('finance');
     if (!this.paystack())
       throw new ServiceUnavailableException('Paystack banking is not configured or approved');
   }
@@ -61,6 +60,7 @@ export class FinanceCapabilities {
       cardControlsVersion: 2,
       normalClosureSupported: false,
       enabled: c.enabled,
+      bankingConfigured: c.enabled && bankConfigured,
       environment: c.environment,
       configured,
       allocationMode: 'SEPARATE',

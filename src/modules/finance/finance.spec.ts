@@ -20,6 +20,9 @@ describe('live money boundaries', () => {
     const capabilities = (overrides = {}) =>
       new FinanceCapabilities({ get: () => ({ ...banking, ...overrides }) } as never);
     expect(() => capabilities().assertBanking()).not.toThrow();
+    expect(capabilities().view()).toMatchObject({ bankingConfigured: true, configured: false });
+    expect(capabilities({ enabled: false }).view().bankingConfigured).toBe(false);
+    expect(capabilities({ environment: 'production' }).view().bankingConfigured).toBe(false);
     expect(() => capabilities({ enabled: false }).assertBanking()).toThrow();
     expect(() => capabilities({ environment: 'production' }).assertBanking()).toThrow();
   });

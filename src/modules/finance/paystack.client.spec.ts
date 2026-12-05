@@ -20,6 +20,24 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 describe('Paystack credential, webhook and money boundaries', () => {
+  it('loads an unpaginated catalog larger than 100 banks in one request', async () => {
+    const rows = Array.from({ length: 299 }, (_, i) => ({ name: `Bank ${i}`, code: String(i) }));
+    const client = fixture();
+    const call = vi.spyOn(client, 'call').mockResolvedValue([...rows, rows[0]]);
+    await expect(client.banks()).resolves.toEqual(rows);
+    expect(call).toHaveBeenCalledExactlyOnceWith(
+      '/bank?country=nigeria&currency=NGN&use_cursor=false',
+    );
+  });
+  it.each([
+    { kind: 'non-array', rows: {} },
+    { kind: 'invalid bank', rows: [{ name: 'Bank', code: null }] },
+    { kind: 'oversized', rows: Array(10001).fill({ name: 'Bank', code: '1' }) },
+  ])('rejects $kind bank catalogs', async ({ rows }) => {
+    const client = fixture();
+    vi.spyOn(client, 'call').mockResolvedValue(rows);
+    await expect(client.banks()).rejects.toMatchObject({ status: 502 });
+  });
   it('requires literal consent and does not coerce the string false into approval', async () => {
     for (const consent of [false, 'false', 'true', 1, null]) {
       const dto = plainToInstance(
