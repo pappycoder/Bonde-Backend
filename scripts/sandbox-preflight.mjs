@@ -43,6 +43,15 @@ if (settings.finance.bankingProvider === 'paystack') {
     if (!Array.isArray(rows)) throw new PreflightBlocked('Balance unavailable');
     return { balanceAccess: true };
   });
+  await check('Paystack dedicated-account eligibility', async () => {
+    const providers = await paystack.call('/dedicated_account/available_providers');
+    if (
+      !Array.isArray(providers) ||
+      !providers.some((row) => row?.provider_slug === settings.finance.paystackPreferredBank)
+    )
+      throw new PreflightBlocked('Configured DVA provider is not enabled for this integration');
+    return { configuredProviderAvailable: true };
+  });
 }
 await check('Sudo sandbox settlement accounts', async () => {
   const accounts = await sudo.call('/accounts?page=0&limit=100');
