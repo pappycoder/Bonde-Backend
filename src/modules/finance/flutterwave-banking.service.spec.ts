@@ -2,7 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { FlutterwaveBanking } from './flutterwave-banking.service.js';
 const userId = '11111111-1111-4111-8111-111111111111';
 const topupId = '22222222-2222-4222-8222-222222222222';
-function fixture(reference: string, overrides = {}) {
+function fixture(
+  reference: string,
+  overrides = {},
+  environment = 'production',
+  identityRef: string | null = null,
+) {
   let credited = false;
   const post = vi.fn(async () => {
     credited = true;
@@ -21,12 +26,14 @@ function fixture(reference: string, overrides = {}) {
         userId,
         bankingProvider: 'flutterwave',
         bankStatus: 'READY',
+        identityRef,
       })),
     },
     profile: { findUniqueOrThrow: vi.fn(async () => ({ email: 'owner@example.test' })) },
     $transaction: async (run: (value: typeof tx) => unknown) => run(tx),
   };
   const client = {
+    domain: 'test',
     call: vi.fn(async () => ({
       id: 123,
       tx_ref: reference,
@@ -44,7 +51,7 @@ function fixture(reference: string, overrides = {}) {
   const service = new FlutterwaveBanking(
     db as never,
     client as never,
-    { get: () => ({ flutterwaveDepositFeeBearer: 'business' }) } as never,
+    { get: () => ({ flutterwaveDepositFeeBearer: 'business', environment }) } as never,
     { post } as never,
     {} as never,
   );
@@ -68,6 +75,20 @@ describe('Flutterwave wallet deposit references', () => {
       expect(lines[3].find((x) => x.kind === 'WALLET')?.amount.toFixed(2)).toBe('25000.00');
     },
   );
+  it('accepts mock customer aliases only for explicit sandbox fixtures', async () => {
+    const overrides = { customer: { email: 'ravesb_123abc_merchant@example.test' } };
+    const ref = `bonde-wallet-${userId}-${topupId}`;
+    const sandbox = fixture(ref, overrides, 'sandbox', 'sandbox-fixture-v1:attempt');
+    await sandbox.service.deposit('123');
+    expect(sandbox.post).toHaveBeenCalledTimes(1);
+    for (const f of [
+      fixture(ref, overrides, 'production', 'sandbox-fixture-v1:attempt'),
+      fixture(ref, overrides, 'sandbox'),
+    ]) {
+      await expect(f.service.deposit('123')).rejects.toThrow();
+      expect(f.post).not.toHaveBeenCalled();
+    }
+  });
   it.each([
     [`bonde-billing-${userId}`, {}],
     [`bonde-wallet-${userId}-invalid`, {}],

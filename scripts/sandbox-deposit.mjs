@@ -129,7 +129,8 @@ try {
       verified.currency !== 'NGN' ||
       verified.payment_type !== 'bank_transfer' ||
       Number(verified.amount) !== Number(amount) ||
-      verified.customer?.email !== email
+      (verified.customer?.email !== email &&
+        !/^ravesb_[a-f0-9]+_[^@\s]+@[^@\s]+$/.test(verified.customer?.email || ''))
     )
       throw new Error('Verified provider payment does not match the deposit attempt');
     const body = JSON.stringify({

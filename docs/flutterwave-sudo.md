@@ -111,8 +111,10 @@ the mocked payment, then rerun the exact command to verify and deliver its signe
 notification to the configured backend. The record prevents creating a second
 checkout on retry. No wallet balance is written by the tool: the normal provider
 verification and balanced deposit journal must succeed. Keep attempt files private.
-The direct-charge sandbox simulation can return the merchant's sandbox email;
-such a payment must remain rejected when it does not match the wallet owner.
+Flutterwave's direct and hosted sandbox payments can return a `ravesb_…` merchant
+mock email. This alias is accepted only with a test key, sandbox configuration and
+an explicitly provisioned sandbox fixture customer. Ordinary sandbox customers and
+all live payments still require an exact owner email match.
 
 Static deposits retain `bonde-wallet-{userId}` references. Individually initiated
 wallet top-ups use `bonde-wallet-{userId}-{topupId}`, with both identifiers UUIDs.
