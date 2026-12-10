@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 
 export const sections = ['shared', 'preview', 'production'];
 const isolated =
-  /^(ALLOW_PRODUCTION_SANDBOX|DATABASE_URL|DIRECT_URL|SUPABASE_.*|REDIS_URL|AUTH_TOKEN_SECRET|CARD_ENCRYPTION_KEY|MFA_ENCRYPTION_KEY|KYC_HASH_SECRET|BONDE_PAYMENTS_.*|BONDE_JOBS_.*|SUDO_.*|PAYSTACK_.*|FIREBASE_.*|NEXT_PUBLIC_.*API_URL|API_URL|SOCKET_URL|APP_ENV|PUBLIC_URL|ADMIN_APP_URL|CORS_ORIGINS)$/;
+  /^(ALLOW_PRODUCTION_SANDBOX|DATABASE_URL|DIRECT_URL|SUPABASE_.*|REDIS_URL|AUTH_TOKEN_SECRET|CARD_ENCRYPTION_KEY|MFA_ENCRYPTION_KEY|KYC_HASH_SECRET|BONDE_PAYMENTS_.*|BONDE_JOBS_.*|SUDO_.*|FLUTTERWAVE_.*|FIREBASE_.*|NEXT_PUBLIC_.*API_URL|API_URL|SOCKET_URL|APP_ENV|PUBLIC_URL|ADMIN_APP_URL|CORS_ORIGINS)$/;
 const reserved = /^(BONDE_TARGET$|VERCEL(?:_|$)|GITHUB_|NX_|TURBO_|CI$|PATH$|HOME$|NODE_OPTIONS$)/;
 const mobileKeys = new Set(['API_URL', 'SUPABASE_URL', 'SOCKET_URL', 'APP_ENV']);
 const forbiddenPublic =
@@ -23,7 +23,7 @@ export function normalize(manifest) {
     if (!manifest[scope] || typeof manifest[scope] !== 'object' || Array.isArray(manifest[scope]))
       throw new Error(`Missing ${scope} object`);
     for (const [key, raw] of Object.entries(manifest[scope])) {
-      if (Object.hasOwn(retiredPaymentVariables, key))
+      if (/^(PAYSTACK|SAFE_?HAVEN)_/.test(key) || Object.hasOwn(retiredPaymentVariables, key))
         throw new Error(
           `Retired payment variable: ${key}${retiredPaymentVariables[key] ? `; use ${retiredPaymentVariables[key]}` : '; remove it'}`,
         );
@@ -136,25 +136,25 @@ export function validateDeployment(manifest, target) {
   if (manifest.project.kind === 'backend') {
     const sandbox = vars.BONDE_PAYMENTS_ENVIRONMENT === 'sandbox';
     if (
-      vars.PAYSTACK_WEBHOOK_SIGNING_SECRET &&
-      !/^whsec_\S+$/.test(vars.PAYSTACK_WEBHOOK_SIGNING_SECRET)
+      vars.FLUTTERWAVE_WEBHOOK_SIGNING_SECRET &&
+      vars.FLUTTERWAVE_WEBHOOK_SIGNING_SECRET.length < 16
     )
       throw new Error(
-        'PAYSTACK_WEBHOOK_SIGNING_SECRET must be a signing secret from the matching dashboard mode',
+        'FLUTTERWAVE_WEBHOOK_SIGNING_SECRET must be a signing secret from the matching dashboard mode',
       );
     if (
-      vars.PAYSTACK_SECRET_KEY &&
-      !vars.PAYSTACK_SECRET_KEY.startsWith(sandbox ? 'sk_test_' : 'sk_live_')
+      vars.FLUTTERWAVE_SECRET_KEY &&
+      !vars.FLUTTERWAVE_SECRET_KEY.startsWith(sandbox ? 'FLWSECK_TEST-' : 'FLWSECK-')
     )
-      throw new Error('Paystack key does not match finance environment');
+      throw new Error('Flutterwave key does not match finance environment');
     if (
       vars.BONDE_PAYMENTS_ENABLED === 'true' &&
-      (!vars.PAYSTACK_SECRET_KEY ||
+      (!vars.FLUTTERWAVE_SECRET_KEY ||
         (sandbox
-          ? vars.PAYSTACK_DVA_PREFERRED_BANK !== 'test-bank'
-          : vars.PAYSTACK_WALLET_CARD_FUNDING_APPROVED !== 'true'))
+          ? !/^\d{3,6}$/.test(vars.FLUTTERWAVE_DVA_PREFERRED_BANK || '')
+          : vars.FLUTTERWAVE_WALLET_CARD_FUNDING_APPROVED !== 'true'))
     )
-      throw new Error('Paystack finance requires a matching key, bank and production approval');
+      throw new Error('Flutterwave finance requires a matching key, bank and production approval');
   }
   return vars;
 }

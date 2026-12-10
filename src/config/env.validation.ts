@@ -31,12 +31,14 @@ export const envValidationSchema = Joi.object({
   SUDO_USD_BRAND: Joi.forbidden().description('Fixed in code; remove this environment variable'),
   SUDO_NGN_ISSUE_FEE: Joi.forbidden().description('Renamed to SUDO_NGN_CARD_ISSUANCE_FEE'),
   SUDO_USD_ISSUE_FEE: Joi.forbidden().description('Renamed to SUDO_USD_CARD_ISSUANCE_FEE'),
-  PAYSTACK_PREFERRED_BANK: Joi.forbidden().description('Renamed to PAYSTACK_DVA_PREFERRED_BANK'),
-  PAYSTACK_USE_CASE_APPROVED: Joi.forbidden().description(
-    'Renamed to PAYSTACK_WALLET_CARD_FUNDING_APPROVED',
+  FLUTTERWAVE_PREFERRED_BANK: Joi.forbidden().description(
+    'Renamed to FLUTTERWAVE_DVA_PREFERRED_BANK',
   ),
-  PAYSTACK_DEPOSIT_FEE_BEARER: Joi.forbidden().description(
-    'Renamed to PAYSTACK_WALLET_DEPOSIT_FEE_BEARER',
+  FLUTTERWAVE_USE_CASE_APPROVED: Joi.forbidden().description(
+    'Renamed to FLUTTERWAVE_WALLET_CARD_FUNDING_APPROVED',
+  ),
+  FLUTTERWAVE_DEPOSIT_FEE_BEARER: Joi.forbidden().description(
+    'Renamed to FLUTTERWAVE_WALLET_DEPOSIT_FEE_BEARER',
   ),
   FINANCE_USD_ENABLED: Joi.forbidden().description(
     'Removed; no active integration consumes this setting',
@@ -83,20 +85,31 @@ export const envValidationSchema = Joi.object({
   ),
   BRAVE_SEARCH_API_KEY: Joi.string().allow('').default(''),
   SHOPPING_MERCHANT_HOSTS: Joi.string().allow('').default(''),
-  PAYSTACK_WEBHOOK_SIGNING_SECRET: Joi.string()
-    .pattern(/^whsec_\S+$/)
-    .max(1024)
+  FLUTTERWAVE_WEBHOOK_SIGNING_SECRET: Joi.string().min(16).max(1024).allow('').default(''),
+  PAYSTACK_SECRET_KEY: Joi.forbidden().description(
+    'Retired provider; configure Flutterwave explicitly',
+  ),
+  PAYSTACK_WEBHOOK_SIGNING_SECRET: Joi.forbidden().description(
+    'Retired provider; configure Flutterwave explicitly',
+  ),
+  PAYSTACK_DVA_PREFERRED_BANK: Joi.forbidden().description(
+    'Retired provider; configure Flutterwave explicitly',
+  ),
+  PAYSTACK_WALLET_CARD_FUNDING_APPROVED: Joi.forbidden().description(
+    'Retired provider; configure Flutterwave explicitly',
+  ),
+  PAYSTACK_WALLET_DEPOSIT_FEE_BEARER: Joi.forbidden().description(
+    'Retired provider; configure Flutterwave explicitly',
+  ),
+  FLUTTERWAVE_SECRET_KEY: Joi.string()
+    .pattern(/^FLWSECK(?:_TEST)?-[A-Za-z0-9-]+$/)
     .allow('')
     .default(''),
-  PAYSTACK_SECRET_KEY: Joi.string()
-    .pattern(/^sk_(test|live)_[A-Za-z0-9]+$/)
-    .allow('')
-    .default(''),
-  PAYSTACK_DVA_PREFERRED_BANK: Joi.string()
-    .valid('test-bank', 'titan-paystack', 'wema-bank')
-    .default('test-bank'),
-  PAYSTACK_WALLET_CARD_FUNDING_APPROVED: Joi.boolean().default(false),
-  PAYSTACK_WALLET_DEPOSIT_FEE_BEARER: Joi.string()
+  FLUTTERWAVE_DVA_PREFERRED_BANK: Joi.string()
+    .pattern(/^\d{3,6}$/)
+    .default('090567'),
+  FLUTTERWAVE_WALLET_CARD_FUNDING_APPROVED: Joi.boolean().default(false),
+  FLUTTERWAVE_WALLET_DEPOSIT_FEE_BEARER: Joi.string()
     .valid('business', 'customer')
     .default('business'),
   BONDE_PAYMENTS_ENVIRONMENT: Joi.string().valid('sandbox', 'production').default('sandbox'),
@@ -215,4 +228,4 @@ export const envValidationSchema = Joi.object({
 
   PASSCODE_MAX_ATTEMPTS: Joi.forbidden().description('Fixed at 5 failed attempts in code'),
   PASSCODE_LOCK_MINUTES: Joi.forbidden().description('Fixed at 15 minutes in code'),
-});
+}).pattern(/^(PAYSTACK|SAFE_?HAVEN)_/, Joi.forbidden());

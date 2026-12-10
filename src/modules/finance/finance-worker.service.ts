@@ -3,7 +3,7 @@ import { FinanceRetirement } from './finance-retirement.service.js';
 import { FinancePolicy } from './finance-policy.service.js';
 import { projectAllocationReturn } from './finance-projections.js';
 import { Injectable } from '@nestjs/common';
-import { PaystackClient, fromKobo, toKobo, paystackWithdrawalFee } from './paystack.client.js';
+import { FlutterwaveClient, fromFlutterwaveAmount } from './flutterwave.client.js';
 import { ConfigService } from '@nestjs/config';
 import { Prisma, type FinanceOperation } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
@@ -21,7 +21,7 @@ export class FinanceWorker {
     private readonly prisma: PrismaService,
     private readonly ledger: LedgerService,
     private readonly sudo: SudoClient,
-    private readonly paystack: PaystackClient,
+    private readonly flutterwave: FlutterwaveClient,
     private readonly config: ConfigService<AppConfig, true>,
     private readonly capabilities: FinanceCapabilities,
     private readonly retirement: FinanceRetirement,
@@ -216,90 +216,77 @@ export class FinanceWorker {
     });
   }
   private async withdraw(op: FinanceOperation) {
-    if (object(op.request).bankingProvider !== 'paystack') throw new ProviderError(false, 409);
-    return this.withdrawPaystack(op);
+    if (object(op.request).bankingProvider !== 'flutterwave') throw new ProviderError(false, 409);
+    return this.withdrawFlutterwave(op);
   }
-  private async withdrawPaystack(op: FinanceOperation) {
-    if (!this.paystack) throw new ProviderError(false, 503);
+  private async withdrawFlutterwave(op: FinanceOperation) {
+    if (!this.flutterwave) throw new ProviderError(false, 503);
     const command = op.request as unknown as FinanceCommandDto;
-    const resolved = object(await this.paystack.resolve(command.bankCode!, command.accountNumber!));
+    const resolved = object(
+      await this.flutterwave.resolve(command.bankCode!, command.accountNumber!),
+    );
     if (
       resolved.account_name !== command.accountName ||
       resolved.account_number !== command.accountNumber
     )
       throw new ProviderError(true, 400);
-    const recipient = object(
-      await this.paystack.call('/transferrecipient', 'POST', {
-        type: 'nuban',
-        name: command.accountName,
-        account_number: command.accountNumber,
-        bank_code: command.bankCode,
-        currency: 'NGN',
-      }),
-    );
-    const code = string(recipient.recipient_code);
-    // Save the intended recipient before the money-moving POST. A timeout is reconciled by op.id.
-    await this.prisma.financeOperation.update({
-      where: { id: op.id },
-      data: { result: { recipientCode: code } },
-    });
     const transfer = object(
-      await this.paystack.call('/transfer', 'POST', {
-        source: 'balance',
-        amount: toKobo(op.amount),
+      await this.flutterwave.call('/transfers', 'POST', {
+        debit_currency: 'NGN',
+        amount: op.amount.toFixed(2),
         currency: 'NGN',
-        recipient: code,
+        account_bank: command.bankCode,
+        account_number: command.accountNumber,
+        beneficiary_name: command.accountName,
         reference: op.id,
-        reason: 'Bonde wallet withdrawal',
+        narration: 'Bonde wallet withdrawal',
       }),
     );
+    if (!Number.isSafeInteger(transfer.id) || Number(transfer.id) <= 0)
+      throw new ProviderError(false, 502);
     await this.prisma.financeOperation.update({
       where: { id: op.id },
       data: {
-        providerReference: string(transfer.transfer_code),
+        providerReference: String(transfer.id),
         status: 'PENDING',
         leaseUntil: null,
       },
     });
-    await this.reconcilePaystackWithdrawal(op.id);
+    await this.reconcileFlutterwaveWithdrawal(op.id);
   }
-  async reconcilePaystackWithdrawal(id: string) {
+  async reconcileFlutterwaveWithdrawal(id: string) {
     const op = await this.prisma.financeOperation.findUnique({ where: { id } });
     if (
       !op ||
       op.kind !== 'WITHDRAW' ||
-      object(op.request).bankingProvider !== 'paystack' ||
-      !this.paystack
+      object(op.request).bankingProvider !== 'flutterwave' ||
+      !this.flutterwave
     )
       return;
-    const d = object(await this.paystack.call(`/transfer/verify/${encodeURIComponent(op.id)}`));
+    const rows = await this.flutterwave.call(`/transfers?reference=${encodeURIComponent(op.id)}`);
+    if (!Array.isArray(rows) || rows.length !== 1) throw new ProviderError(false, 409);
+    const d = object(rows[0]);
     const command = op.request as unknown as FinanceCommandDto;
-    const recipient = object(d.recipient),
-      details = object(recipient.details);
+
     if (
       d.reference !== op.id ||
-      d.domain !== this.paystack.domain ||
       d.currency !== 'NGN' ||
-      d.source !== 'balance' ||
-      !fromKobo(d.amount).equals(op.amount) ||
-      recipient.recipient_code !== object(op.result).recipientCode ||
-      details.account_number !== command.accountNumber ||
-      details.bank_code !== command.bankCode
+      d.debit_currency !== 'NGN' ||
+      !fromFlutterwaveAmount(d.amount).equals(op.amount) ||
+      d.account_number !== command.accountNumber ||
+      d.bank_code !== command.bankCode
     )
       throw new ProviderError(false, 409);
-    if (!['success', 'failed', 'reversed'].includes(String(d.status))) return;
-    const fee =
-      d.fee === undefined
-        ? paystackWithdrawalFee(op.amount.toString())
-        : fromKobo(d.fee).toFixed(2);
+    if (!['SUCCESSFUL', 'FAILED', 'REVERSED'].includes(String(d.status).toUpperCase())) return;
+    const fee = fromFlutterwaveAmount(d.fee).toFixed(2);
     await this.settleWithdrawal(op, {
       debitAccountNumber: this.treasuryFor(op),
       creditAccountNumber: command.accountNumber,
       destinationInstitutionCode: command.bankCode,
       paymentReference: op.id,
       amount: op.amount.toString(),
-      status: d.status === 'failed' ? 'Failed' : 'Completed',
-      isReversed: d.status === 'reversed',
+      status: String(d.status).toUpperCase() === 'FAILED' ? 'Failed' : 'Completed',
+      isReversed: String(d.status).toUpperCase() === 'REVERSED',
       fees: fee,
     });
   }
@@ -337,8 +324,8 @@ export class FinanceWorker {
         this.posting(
           op,
           systemKey(
-            object(op.request).bankingProvider === 'paystack'
-              ? 'paystack-clearing'
+            object(op.request).bankingProvider === 'flutterwave'
+              ? 'flutterwave-clearing'
               : 'bank-clearing',
             op.currency,
           ),
@@ -365,13 +352,13 @@ export class FinanceWorker {
         await tx.financeInbox.upsert({
           where: {
             provider_reference: {
-              provider: 'paystack',
+              provider: 'flutterwave',
               reference: `fee-variance:${op.id}`,
             },
           },
           create: {
             id: randomUUID(),
-            provider: 'paystack',
+            provider: 'flutterwave',
             reference: `fee-variance:${op.id}`,
             eventType: 'fee.variance',
             status: 'REVIEW',
@@ -404,7 +391,7 @@ export class FinanceWorker {
     });
   }
   private treasuryFor(_op: FinanceOperation) {
-    return 'paystack:balance';
+    return 'flutterwave:balance';
   }
   private async withdrawalNotice(
     tx: Prisma.TransactionClient,
@@ -433,7 +420,7 @@ export class FinanceWorker {
     await this.ledger.post(tx, `payout-reversal:${op.id}`, 'Bank payout reversed', [
       this.posting(
         op,
-        systemKey('paystack-clearing', op.currency),
+        systemKey('flutterwave-clearing', op.currency),
         op.amount.negated(),
         'CLEARING',
         false,
@@ -594,7 +581,7 @@ export class FinanceWorker {
   private async quarantineRetiredBankOperation(op: FinanceOperation) {
     if (
       op.kind !== 'SWEEP' &&
-      !(op.kind === 'WITHDRAW' && object(op.request).bankingProvider !== 'paystack')
+      !(op.kind === 'WITHDRAW' && object(op.request).bankingProvider !== 'flutterwave')
     )
       return false;
     await this.prisma.financeOperation.updateMany({
@@ -609,8 +596,11 @@ export class FinanceWorker {
   }
   private async reconcile(original: FinanceOperation) {
     if (await this.quarantineRetiredBankOperation(original)) return;
-    if (original.kind === 'WITHDRAW' && object(original.request).bankingProvider === 'paystack') {
-      await this.reconcilePaystackWithdrawal(original.id);
+    if (
+      original.kind === 'WITHDRAW' &&
+      object(original.request).bankingProvider === 'flutterwave'
+    ) {
+      await this.reconcileFlutterwaveWithdrawal(original.id);
       return;
     }
     if (original.kind === 'RETIRE') {

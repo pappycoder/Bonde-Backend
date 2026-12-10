@@ -14,7 +14,7 @@ describe('Bank account presentation', () => {
         findUnique: vi.fn(async () => ({
           bankAccountNumber: number,
           bankStatus: 'READY',
-          bankingProvider: 'paystack',
+          bankingProvider: 'flutterwave',
         })),
       },
     };

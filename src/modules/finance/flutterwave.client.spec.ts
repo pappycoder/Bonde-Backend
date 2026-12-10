@@ -1,0 +1,58 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createHmac } from 'node:crypto';
+import { FlutterwaveClient, fromFlutterwaveAmount } from './flutterwave.client.js';
+const secret = 'a-webhook-secret-hash';
+const client = () =>
+  new FlutterwaveClient({
+    get: () => ({
+      environment: 'sandbox',
+      flutterwaveSecretKey: 'FLWSECK_TEST-fixture-X',
+      flutterwaveWebhookSigningSecret: secret,
+    }),
+  } as never);
+afterEach(() => vi.unstubAllGlobals());
+describe('Flutterwave v3 contract', () => {
+  it('uses major currency units and rejects rounding', () => {
+    expect(fromFlutterwaveAmount('100.25').toFixed(2)).toBe('100.25');
+    for (const value of [-1, null, '0.001', Infinity, 'NaN'])
+      expect(() => fromFlutterwaveAmount(value)).toThrow();
+  });
+  it('checks the v3 secret hash and modern raw-body signature', () => {
+    const c = client(),
+      body = Buffer.from('{"event":"charge.completed"}');
+    expect(() => c.verifySignature(body, secret)).not.toThrow();
+    const signature = createHmac('sha256', secret).update(body).digest('base64');
+    expect(() => c.verifySignature(body, undefined, signature)).not.toThrow();
+    expect(() => c.verifySignature(Buffer.from('changed'), secret, signature)).toThrow();
+    expect(() => c.verifySignature(body, secret, 'invalid')).toThrow();
+    expect(() => c.verifySignature(body, 'invalid')).toThrow();
+  });
+  it('calls the Flutterwave API with bearer authentication', async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          status: 'success',
+          data: { account_name: 'Test', account_number: '0123456789' },
+        }),
+      ),
+    );
+    vi.stubGlobal('fetch', fetch);
+    await client().resolve('044', '0123456789');
+    expect(fetch).toHaveBeenCalledWith(
+      'https://api.flutterwave.com/v3/accounts/resolve',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ account_number: '0123456789', account_bank: '044' }),
+      }),
+    );
+  });
+  it('loads the bank catalog and quotes actual provider fees', async () => {
+    const c = client(),
+      call = vi.spyOn(c, 'call');
+    call.mockResolvedValueOnce([{ name: 'Bank', code: '044' }]);
+    expect(await c.banks()).toEqual([{ name: 'Bank', code: '044' }]);
+    expect(call).toHaveBeenLastCalledWith('/banks/NG');
+    call.mockResolvedValueOnce([{ currency: 'NGN', fee: 10.75 }]);
+    expect(await c.withdrawalFee('5000')).toBe('10.75');
+  });
+});

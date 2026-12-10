@@ -11,7 +11,7 @@ export class AccountsService {
     return {
       ...account,
       accountNumber:
-        customer?.bankingProvider === 'paystack' && customer.bankStatus === 'READY'
+        customer?.bankingProvider === 'flutterwave' && customer.bankStatus === 'READY'
           ? (customer.bankAccountNumber ?? '')
           : '',
     };

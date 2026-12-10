@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { ConfigService } from '@nestjs/config';
-import { PaystackClient } from '../dist/modules/finance/paystack.client.js';
+import { FlutterwaveClient } from '../dist/modules/finance/flutterwave.client.js';
 import configuration from '../dist/config/configuration.js';
 import { SudoClient, ProviderError } from '../dist/modules/finance/providers.js';
 
@@ -9,11 +9,11 @@ if (
   settings.finance.environment !== 'sandbox' ||
   settings.finance.sudoBaseUrl !== 'https://api.sandbox.sudo.cards'
 ) {
-  throw new Error('Only the explicit Sudo and Paystack sandbox endpoints are permitted');
+  throw new Error('Only the explicit Sudo and Flutterwave sandbox endpoints are permitted');
 }
 const config = new ConfigService(settings);
 const sudo = new SudoClient(config),
-  paystack = new PaystackClient(config);
+  flutterwave = new FlutterwaveClient(config);
 const checks = [];
 class PreflightBlocked extends Error {}
 async function check(name, action) {
@@ -32,26 +32,18 @@ async function check(name, action) {
     });
   }
 }
-if (settings.finance.bankingProvider === 'paystack') {
-  const paystack = new PaystackClient(config);
-  await check('Paystack sandbox authentication and banks', async () => {
-    const banks = await paystack.banks();
+if (settings.finance.bankingProvider === 'flutterwave') {
+  const flutterwave = new FlutterwaveClient(config);
+  await check('Flutterwave sandbox authentication and banks', async () => {
+    const banks = await flutterwave.banks();
     return { bankCount: banks.length };
   });
-  await check('Paystack sandbox balance access', async () => {
-    const rows = await paystack.call('/balance');
-    if (!Array.isArray(rows)) throw new PreflightBlocked('Balance unavailable');
+  await check('Flutterwave sandbox balance access', async () => {
+    const rows = await flutterwave.call('/balances/NGN');
+    if (!rows || typeof rows.available_balance !== 'number') throw new PreflightBlocked('Balance unavailable');
     return { balanceAccess: true };
   });
-  await check('Paystack dedicated-account eligibility', async () => {
-    const providers = await paystack.call('/dedicated_account/available_providers');
-    if (
-      !Array.isArray(providers) ||
-      !providers.some((row) => row?.provider_slug === settings.finance.paystackPreferredBank)
-    )
-      throw new PreflightBlocked('Configured DVA provider is not enabled for this integration');
-    return { configuredProviderAvailable: true };
-  });
+
 }
 await check('Sudo sandbox settlement accounts', async () => {
   const accounts = await sudo.call('/accounts?page=0&limit=100');
@@ -94,7 +86,7 @@ await check('Sudo sandbox funding gateway', async () => {
   }
   return { gatewayValidated: true };
 });
-const missing = ['PAYSTACK_SECRET_KEY', 'SUDO_NGN_SETTLEMENT_ACCOUNT_ID'].filter(
+const missing = ['FLUTTERWAVE_SECRET_KEY', 'SUDO_NGN_SETTLEMENT_ACCOUNT_ID'].filter(
   (name) => !process.env[name],
 );
 if (!settings.publicUrl.startsWith('https://'))

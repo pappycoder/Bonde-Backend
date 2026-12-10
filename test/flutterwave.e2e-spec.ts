@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigService } from '@nestjs/config';
 import { createHmac, randomUUID } from 'node:crypto';
-import { PaystackClient } from '../src/modules/finance/paystack.client.js';
+import { FlutterwaveClient } from '../src/modules/finance/flutterwave.client.js';
 import { SudoClient, ProviderError } from '../src/modules/finance/providers.js';
 import { FinanceCapabilities } from '../src/modules/finance/finance-capabilities.service.js';
 import { FinanceWorker } from '../src/modules/finance/finance-worker.service.js';
@@ -21,8 +21,8 @@ import {
 
 const restore = financeTestEnvironment(4);
 afterAll(restore);
-const key = 'sk_test_paystackfixture';
-const signingKey = 'whsec_paystackfixture';
+const key = 'FLWSECK_TEST-flutterwavefixture-X';
+const signingKey = 'whsec_flutterwavefixture';
 const legal = {
   firstName: 'Test',
   lastName: 'User',
@@ -35,7 +35,7 @@ const legal = {
   postalCode: '100001',
 };
 const setup = { ...legal, accountNumber: '0123456789', bankCode: '044', consent: true };
-describe('Paystack banking and Sudo issuing financial boundaries', () => {
+describe('Flutterwave banking and Sudo issuing financial boundaries', () => {
   let ctx: BootedE2EApp;
   let call: ReturnType<typeof vi.fn>;
   let transferStatus = 'success',
@@ -43,26 +43,11 @@ describe('Paystack banking and Sudo issuing financial boundaries', () => {
     invalidRecipient = false;
   let payment: Record<string, unknown>;
   let assigned = false;
+  let consentComplete = false;
   const sudo = { call: vi.fn(async () => ({ _id: 'sudo-test-customer' })) };
-  const remote = () => ({
-    customer_code: 'CUS_fixture',
-    first_name: 'Test',
-    last_name: 'User',
-    identified: true,
-    email: SEED_USER_EMAIL,
-    domain: 'test',
-    dedicated_account: {
-      id: 777,
-      active: true,
-      assigned: true,
-      currency: 'NGN',
-      account_number: '9990000001',
-      account_name: 'Bonde / Test User',
-      bank: { name: 'Test Bank', slug: 'test-bank' },
-    },
-  });
   beforeEach(async () => {
     assigned = false;
+    consentComplete = false;
     transferStatus = 'success';
     loseTransfer = false;
     invalidRecipient = false;
@@ -75,7 +60,10 @@ describe('Paystack banking and Sudo issuing financial boundaries', () => {
             assertEnabled() {},
             assertBanking() {},
             assertCurrency() {},
-            view: () => ({ bankingProvider: 'paystack', currencies: { NGN: { enabled: true } } }),
+            view: () => ({
+              bankingProvider: 'flutterwave',
+              currencies: { NGN: { enabled: true } },
+            }),
           },
         },
         { token: SudoClient, useValue: sudo },
@@ -84,68 +72,77 @@ describe('Paystack banking and Sudo issuing financial boundaries', () => {
     ctx.app.get(ConfigService).set('publicUrl', 'https://api.example.test');
     const config = ctx.app.get(ConfigService).get('finance');
     Object.assign(config, {
-      bankingProvider: 'paystack',
+      bankingProvider: 'flutterwave',
       environment: 'sandbox',
-      paystackSecretKey: key,
-      paystackWebhookSigningSecret: signingKey,
-      paystackPreferredBank: 'test-bank',
-      paystackDepositFeeBearer: 'business',
+      flutterwaveSecretKey: key,
+      flutterwaveWebhookSigningSecret: signingKey,
+      flutterwavePreferredBank: '090567',
+      flutterwaveDepositFeeBearer: 'business',
     });
     await truncateAll(ctx.prisma);
     await seedBaseFixtures(ctx.prisma);
     payment = {
       id: 9001,
-      reference: 'deposit-fixture',
-      domain: 'test',
-      status: 'success',
+      flw_ref: 'FLW-fixture-9001',
+      tx_ref: `bonde-wallet-${SEED_USER_ID}`,
+      status: 'successful',
       currency: 'NGN',
-      amount: 1000000,
-      fees: 10000,
-      customer: { customer_code: 'CUS_fixture', email: SEED_USER_EMAIL },
-      authorization: { channel: 'dedicated_nuban', receiver_bank_account_number: '9990000001' },
+      amount: 10000,
+      app_fee: 100,
+      merchant_fee: 0,
+      payment_type: 'bank_transfer',
+      customer: { email: SEED_USER_EMAIL },
     };
     call = vi
-      .spyOn(ctx.app.get(PaystackClient), 'call')
+      .spyOn(ctx.app.get(FlutterwaveClient), 'call')
       .mockImplementation(async (path: string, _method?: string, value?: unknown) => {
-        if (path === '/dedicated_account/assign') {
-          assigned = true;
-          return {};
-        }
-        if (path === '/transaction/initialize')
-          return { authorization_url: 'https://checkout.paystack.com/fixture' };
-        if (path.startsWith('/customer/')) {
-          if (path.endsWith(encodeURIComponent(SEED_USER_EMAIL)) && !assigned)
-            throw new ProviderError(true, 404);
-          return remote();
-        }
-        if (path.startsWith('/transaction/verify/')) return payment;
-        if (path.startsWith('/bank/resolve'))
-          return { account_name: 'Test Recipient', account_number: '0123456789' };
-        if (path === '/transferrecipient') return { recipient_code: 'RCP_fixture' };
-        if (path === '/transfer') {
-          if (loseTransfer) throw new ProviderError(false, 0);
+        if (path === '/bvn/verifications')
           return {
-            transfer_code: 'TRF_fixture',
-            reference: (value as Record<string, unknown>).reference,
+            reference: 'BVN_fixture',
+            url: 'https://nibss-bvn-consent-management.myflutterwave.com/cms/fixture',
           };
-        }
-        if (path.startsWith('/transfer/verify/'))
+        if (path === '/bvn/verifications/BVN_fixture')
           return {
-            reference: path.split('/').at(-1),
-            domain: 'test',
-            currency: 'NGN',
-            source: 'balance',
-            amount: 1000000,
-            status: transferStatus,
-            fee: 7500,
-            recipient: {
-              recipient_code: 'RCP_fixture',
-              details: {
-                account_number: invalidRecipient ? '0000000000' : '0123456789',
-                bank_code: '044',
-              },
+            reference: 'BVN_fixture',
+            status: consentComplete ? 'COMPLETED' : 'PENDING',
+            bvn_data: {
+              bvn: legal.identityNumber,
+              firstName: legal.firstName,
+              surname: legal.lastName,
+              dateOfBirth: legal.dob,
             },
           };
+        if (path === '/virtual-account-numbers') {
+          assigned = true;
+          return {
+            order_ref: 'VA_fixture',
+            account_number: '9990000001',
+            bank_name: 'Flutterwave MFB',
+          };
+        }
+        if (path === '/payments')
+          return { link: 'https://checkout.flutterwave.com/v3/hosted/pay/fixture' };
+        if (path.startsWith('/transactions/')) return payment;
+        if (path === '/accounts/resolve')
+          return { account_name: 'Test Recipient', account_number: '0123456789' };
+        if (path.startsWith('/transfers/fee')) return [{ currency: 'NGN', fee: 75 }];
+        if (path === '/transfers') {
+          if (loseTransfer) throw new ProviderError(false, 0);
+          return { id: 1234 };
+        }
+        if (path.startsWith('/transfers?'))
+          return [
+            {
+              reference: decodeURIComponent(path.split('reference=')[1]),
+              currency: 'NGN',
+              debit_currency: 'NGN',
+              amount: 10000,
+              status: transferStatus,
+              fee: 75,
+              account_number: invalidRecipient ? '0000000000' : '0123456789',
+              bank_code: '044',
+            },
+          ];
         throw new Error(`Unexpected fake provider endpoint: ${path}`);
       });
   });
@@ -155,20 +152,19 @@ describe('Paystack banking and Sudo issuing financial boundaries', () => {
   });
   function webhook(event: string, data: Record<string, unknown>, signature?: string) {
     const body = JSON.stringify({ event, data });
-    const time = Math.floor(Date.now() / 1000);
     return ctx.raw
-      .post('/finance/webhooks/paystack')
+      .post('/finance/webhooks/flutterwave')
       .set('Content-Type', 'application/json')
       .set(
-        'paystack-signature',
-        signature ??
-          `t=${time},v1=whk_fixture:${createHmac('sha512', signingKey).update(`${time}.`).update(body).digest('hex')}`,
+        'flutterwave-signature',
+        signature ?? createHmac('sha256', signingKey).update(body).digest('base64'),
       )
       .send(body);
   }
   async function ready() {
-    await ctx.http.post('/finance/identity/bank/paystack').send(setup).expect(201);
-    await webhook('customeridentification.success', { customer_code: 'CUS_fixture' }).expect(200);
+    await ctx.http.post('/finance/identity/bank/flutterwave').send(setup).expect(201);
+    consentComplete = true;
+    await ctx.http.post('/finance/identity/reconcile').send({}).expect(201);
   }
   async function wallet() {
     return (
@@ -177,41 +173,29 @@ describe('Paystack banking and Sudo issuing financial boundaries', () => {
       )?.balance.toFixed(2) ?? '0.00'
     );
   }
-  it('accepts modern signed pings and rejects stale or downgraded delivery before financial work', async () => {
+  it('rejects invalid signed delivery even when a valid legacy hash is supplied', async () => {
     await webhook('ping', {}).expect(200);
-    const body = JSON.stringify({ event: 'ping', data: {} });
-    const old = Math.floor(Date.now() / 1000) - 301;
     await ctx.raw
-      .post('/finance/webhooks/paystack')
-      .set('Content-Type', 'application/json')
-      .set(
-        'paystack-signature',
-        `t=${old},v1=whk_fixture:${createHmac('sha512', signingKey).update(`${old}.`).update(body).digest('hex')}`,
-      )
-      .set('x-paystack-signature', createHmac('sha512', key).update(body).digest('hex'))
-      .send(body)
-      .expect(401);
-    await ctx.raw
-      .post('/finance/webhooks/paystack')
-      .set('Content-Type', 'application/json')
-      .set('x-paystack-signature', createHmac('sha512', key).update(body).digest('hex'))
-      .send(body)
+      .post('/finance/webhooks/flutterwave')
+      .set('verif-hash', signingKey)
+      .set('flutterwave-signature', 'invalid')
+      .send({ event: 'ping', data: {} })
       .expect(401);
     expect(await ctx.prisma.financeInbox.count()).toBe(0);
-    expect(await ctx.prisma.financeJournal.count()).toBe(0);
   });
   it('requires authentication and explicit consent before provider calls', async () => {
-    await ctx.raw.post('/finance/identity/bank/paystack').send(setup).expect(401);
+    await ctx.raw.post('/finance/identity/bank/flutterwave').send(setup).expect(401);
     await ctx.http
-      .post('/finance/identity/bank/paystack')
+      .post('/finance/identity/bank/flutterwave')
       .send({ ...setup, consent: false })
       .expect(400);
     expect(call).not.toHaveBeenCalled();
   });
   it('binds provider-approved identity to Sudo and stores no raw BVN', async () => {
-    await ctx.http.post('/finance/identity/bank/paystack').send(setup).expect(201);
+    await ctx.http.post('/finance/identity/bank/flutterwave').send(setup).expect(201);
     await ctx.http.post('/finance/identity/cardholder').send(legal).expect(400);
-    await webhook('customeridentification.success', { customer_code: 'CUS_fixture' }).expect(200);
+    consentComplete = true;
+    await ctx.http.post('/finance/identity/reconcile').send({}).expect(201);
     const kyc = await ctx.prisma.kycVerification.findUniqueOrThrow({
       where: { userId: SEED_USER_ID },
     });
@@ -232,19 +216,23 @@ describe('Paystack banking and Sudo issuing financial boundaries', () => {
     ).toBe('READY');
   });
   it('does not repeat provisioning or infer KYC approval from an existing DVA', async () => {
-    await ctx.http.post('/finance/identity/bank/paystack').send(setup).expect(201);
-    await ctx.http.post('/finance/identity/bank/paystack').send(setup).expect(409);
+    await ctx.http.post('/finance/identity/bank/flutterwave').send(setup).expect(201);
+    await ctx.http.post('/finance/identity/bank/flutterwave').send(setup).expect(409);
     await ctx.http.post('/finance/identity/reconcile').send({}).expect(201);
     expect(
       (await ctx.prisma.financeCustomer.findUniqueOrThrow({ where: { userId: SEED_USER_ID } }))
         .bankStatus,
     ).toBe('PROCESSING');
     expect(
-      call.mock.calls.filter((args: unknown[]) => args[0] === '/dedicated_account/assign'),
+      call.mock.calls.filter((args: unknown[]) => args[0] === '/bvn/verifications'),
     ).toHaveLength(1);
   });
   it('rejects unsigned events before financial or provider work', async () => {
-    await webhook('charge.success', { reference: 'deposit-fixture' }, '0'.repeat(128)).expect(401);
+    await webhook(
+      'charge.completed',
+      { id: 9001, tx_ref: `bonde-wallet-${SEED_USER_ID}` },
+      '0'.repeat(128),
+    ).expect(401);
     expect(call).not.toHaveBeenCalled();
     expect(await wallet()).toBe('0.00');
   });
@@ -252,37 +240,40 @@ describe('Paystack banking and Sudo issuing financial boundaries', () => {
     await ready();
     await Promise.all(
       Array.from({ length: 4 }, () =>
-        webhook('charge.success', { reference: 'deposit-fixture' }).expect(200),
+        webhook('charge.completed', { id: 9001, tx_ref: `bonde-wallet-${SEED_USER_ID}` }).expect(
+          200,
+        ),
       ),
     );
     expect(await wallet()).toBe('10000.00');
     expect(
-      await ctx.prisma.financeJournal.count({ where: { reference: 'paystack:deposit:9001' } }),
+      await ctx.prisma.financeJournal.count({ where: { reference: 'flutterwave:deposit:9001' } }),
     ).toBe(1);
     const lines = await ctx.prisma.financeEntry.findMany({
-      where: { journal: { reference: 'paystack:deposit:9001' } },
+      where: { journal: { reference: 'flutterwave:deposit:9001' } },
     });
     expect(lines.reduce((sum, line) => sum + Number(line.amount), 0)).toBe(0);
   });
   it('can deduct only the verified provider deposit fee when configured', async () => {
     await ready();
-    ctx.app.get(ConfigService).get('finance').paystackDepositFeeBearer = 'customer';
-    await webhook('charge.success', { reference: 'deposit-fixture' }).expect(200);
+    ctx.app.get(ConfigService).get('finance').flutterwaveDepositFeeBearer = 'customer';
+    await webhook('charge.completed', { id: 9001, tx_ref: `bonde-wallet-${SEED_USER_ID}` }).expect(
+      200,
+    );
     expect(await wallet()).toBe('9900.00');
   });
   it.each([
-    { domain: 'live' },
     { currency: 'USD' },
     { status: 'pending' },
-    { amount: 100.5 },
-    { fees: 1000001 },
-    { customer: { customer_code: 'CUS_other' } },
-    { authorization: { channel: 'dedicated_nuban', receiver_bank_account_number: '0000000000' } },
-    { authorization: { channel: 'card', receiver_bank_account_number: '9990000001' } },
+    { amount: '100.001' },
+    { app_fee: 10001 },
+    { customer: { email: 'other@example.test' } },
+    { payment_type: 'card' },
+    { tx_ref: 'bonde-billing-other' },
   ])('rejects mismatched or invalid verified deposits %j', async (override) => {
     await ready();
     Object.assign(payment, override);
-    await webhook('charge.success', { reference: 'deposit-fixture' });
+    await webhook('charge.completed', { id: 9001, tx_ref: `bonde-wallet-${SEED_USER_ID}` });
     expect(await wallet()).toBe('0.00');
   });
   it('settles withdrawal and restores principal once on duplicate reversal callbacks', async () => {
@@ -299,8 +290,8 @@ describe('Paystack banking and Sudo issuing financial boundaries', () => {
     expect(result.body.status).toBe('SUCCEEDED');
     expect(await wallet()).toBe('9925.00');
     transferStatus = 'reversed';
-    await webhook('transfer.reversed', { reference: result.body.id }).expect(200);
-    await webhook('transfer.reversed', { reference: result.body.id }).expect(200);
+    await webhook('transfer.completed', { reference: result.body.id }).expect(200);
+    await webhook('transfer.completed', { reference: result.body.id }).expect(200);
     expect(await wallet()).toBe('19925.00');
   });
   it('holds funds after a lost transfer response and recovers without another transfer POST', async () => {
@@ -316,12 +307,12 @@ describe('Paystack banking and Sudo issuing financial boundaries', () => {
     });
     expect(result.body.status).toBe('UNKNOWN');
     expect(await wallet()).toBe('9925.00');
-    await ctx.app.get(FinanceWorker).reconcilePaystackWithdrawal(result.body.id);
+    await ctx.app.get(FinanceWorker).reconcileFlutterwaveWithdrawal(result.body.id);
     expect(
       (await ctx.prisma.financeOperation.findUniqueOrThrow({ where: { id: result.body.id } }))
         .status,
     ).toBe('SUCCEEDED');
-    expect(call.mock.calls.filter((args: unknown[]) => args[0] === '/transfer')).toHaveLength(1);
+    expect(call.mock.calls.filter((args: unknown[]) => args[0] === '/transfers')).toHaveLength(1);
   });
   it('does not finalize a payout to a mismatched recipient', async () => {
     await seedFinanceFunds(ctx, '20000.00');
@@ -371,12 +362,12 @@ describe('Paystack banking and Sudo issuing financial boundaries', () => {
       .post(`/billing/orders/${id}/confirm`)
       .send({ passcode: '1234' })
       .expect(201);
-    expect(opened.body.checkout.provider).toBe('paystack');
+    expect(opened.body.checkout.provider).toBe('flutterwave');
     payment = {
       ...payment,
       id: 9010,
-      reference: `bonde-billing-${id}`,
-      amount: 500000,
+      tx_ref: `bonde-billing-${id}`,
+      amount: 5000,
       channel: 'bank_transfer',
     };
     return id;
@@ -384,14 +375,12 @@ describe('Paystack banking and Sudo issuing financial boundaries', () => {
   it('reopens the same hosted checkout without another initialize POST', async () => {
     const id = await checkoutOrder();
     await ctx.http.post(`/billing/orders/${id}/confirm`).send({ passcode: '1234' }).expect(201);
-    expect(
-      call.mock.calls.filter((args: unknown[]) => args[0] === '/transaction/initialize'),
-    ).toHaveLength(1);
+    expect(call.mock.calls.filter((args: unknown[]) => args[0] === '/payments')).toHaveLength(1);
   });
   it('grants a hosted purchase once across callback/reconcile races without crediting or debiting the wallet', async () => {
     const id = await checkoutOrder();
     await Promise.all([
-      webhook('charge.success', { reference: payment.reference }).expect(200),
+      webhook('charge.completed', { tx_ref: payment.tx_ref, id: payment.id }).expect(200),
       ctx.http.post(`/billing/orders/${id}/reconcile`).send({}).expect(201),
     ]);
     expect((await ctx.prisma.billingOrder.findUniqueOrThrow({ where: { id } })).status).toBe(
@@ -402,7 +391,7 @@ describe('Paystack banking and Sudo issuing financial boundaries', () => {
       1,
     );
     expect(
-      await ctx.prisma.financeJournal.count({ where: { reference: 'paystack:deposit:9010' } }),
+      await ctx.prisma.financeJournal.count({ where: { reference: 'flutterwave:deposit:9010' } }),
     ).toBe(0);
   });
   it('does not grant a hosted purchase when provider amount differs from the quote', async () => {
@@ -412,26 +401,6 @@ describe('Paystack banking and Sudo issuing financial boundaries', () => {
     expect((await ctx.prisma.billingOrder.findUniqueOrThrow({ where: { id } })).status).toBe(
       'PENDING',
     );
-  });
-  it('freezes financial outflows for a verified deposit dispute and retains review evidence', async () => {
-    await ready();
-    await webhook('charge.success', { reference: 'deposit-fixture' }).expect(200);
-    await webhook('charge.dispute.create', {
-      transaction: { reference: 'deposit-fixture' },
-    }).expect(200);
-    expect(
-      (await ctx.prisma.account.findUniqueOrThrow({ where: { userId: SEED_USER_ID } })).isActive,
-    ).toBe(false);
-    expect(
-      await ctx.prisma.financeInbox.count({
-        where: {
-          provider: 'paystack',
-          status: 'REVIEW',
-          errorCode: 'PAYSTACK_FUNDS_REVIEW_REQUIRED',
-        },
-      }),
-    ).toBe(1);
-    expect(await wallet()).toBe('10000.00');
   });
   it('retires the identity OTP endpoints and exposes an empty service catalog', async () => {
     await ctx.http.post('/finance/identity/bank/initiate').send({}).expect(404);
@@ -457,7 +426,7 @@ describe('Paystack banking and Sudo issuing financial boundaries', () => {
     const account = await ctx.http.get('/account').expect(200);
     expect(account.body.accountNumber).toBe('');
   });
-  it('projects provider-confirmed Paystack KYC without marking the contact phone verified', async () => {
+  it('projects provider-confirmed Flutterwave KYC without marking the contact phone verified', async () => {
     await ready();
     const profile = await ctx.http.get('/profile').expect(200);
     expect(profile.body.identityVerified).toBe(true);

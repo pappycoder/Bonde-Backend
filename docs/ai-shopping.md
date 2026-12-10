@@ -318,4 +318,4 @@ client continues to render existing Netflix/Spotify messages and reminders.
 
 ## Provider availability
 
-Data and TV vending is disabled until a replacement supplier is configured. The product-only smoke test remains available: `pnpm smoke:shopping -- --products-only`. Banking and card funding use [Paystack + Sudo](paystack-sudo.md). Historical service receipts remain readable.
+Data and TV vending is disabled until a replacement supplier is configured. The product-only smoke test remains available: `pnpm smoke:shopping -- --products-only`. Banking and card funding use [Flutterwave + Sudo](flutterwave-sudo.md). Historical service receipts remain readable.

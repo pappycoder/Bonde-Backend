@@ -5,29 +5,29 @@ component that owns the setting. `.env.vercel.json` is the private source of tru
 `.env.vercel.example.json` contains empty credentials. Keep Preview and Production
 values separate. No credential values belong in this guide.
 
-## Bonde controls shared by Paystack and Sudo
+## Bonde controls shared by Flutterwave and Sudo
 
 | Variable | Purpose and source |
 | --- | --- |
 | `BONDE_PAYMENTS_ENABLED` | Bonde's master switch for financial operations. Keep false until setup is verified. |
 | `BONDE_PAYMENTS_ENVIRONMENT` | `sandbox` or `production` for both providers and the immutable ledger installation. |
 | `BONDE_PAYMENTS_FEES_VERIFIED` | Operator confirmation that customer issuance and payout pricing has been checked. |
-| `BONDE_PAYMENTS_LIQUIDITY_VERIFIED` | Operator confirmation that Paystack payout balance and Sudo prefunding/replenishment are verified. |
+| `BONDE_PAYMENTS_LIQUIDITY_VERIFIED` | Operator confirmation that Flutterwave payout balance and Sudo prefunding/replenishment are verified. |
 
 These controls belong to Bonde because they span both providers. Renaming them does
 not enable payments, change prices or rotate keys.
 
-## Paystack: banking, deposits, payouts and checkout
+## Flutterwave: banking, deposits, payouts and checkout
 
 | Variable | Purpose and source |
 | --- | --- |
-| `PAYSTACK_SECRET_KEY` | Paystack dashboard test/live secret; backend only. |
-| `PAYSTACK_WEBHOOK_SIGNING_SECRET` | Separate Test/Live `whsec_…` from Paystack API configuration. Leave blank if unavailable; the documented legacy webhook signature uses the normal API secret until modern delivery is enabled. Backend only. |
-| `PAYSTACK_DVA_PREFERRED_BANK` | Bank for dedicated virtual deposit accounts: `test-bank` in sandbox; approved `titan-paystack` or `wema-bank` in production. |
-| `PAYSTACK_WALLET_CARD_FUNDING_APPROVED` | Bonde operator attestation of written Paystack approval for the wallet, withdrawal and Sudo card-funding use case. Setting true does not obtain approval. |
-| `PAYSTACK_WALLET_DEPOSIT_FEE_BEARER` | Bonde collection-fee policy: `business` absorbs verified fees; `customer` deducts them from the verified wallet deposit. |
+| `FLUTTERWAVE_SECRET_KEY` | Flutterwave dashboard test/live secret; backend only. |
+| `FLUTTERWAVE_WEBHOOK_SIGNING_SECRET` | Dashboard webhook secret hash, configured independently per environment. Required for webhook delivery; backend only. |
+| `FLUTTERWAVE_DVA_PREFERRED_BANK` | Bank for dedicated virtual deposit accounts: numeric bank code, default `090567`; confirm enabled banks for the merchant account. |
+| `FLUTTERWAVE_WALLET_CARD_FUNDING_APPROVED` | Bonde operator attestation of written Flutterwave approval for the wallet, withdrawal and Sudo card-funding use case. Setting true does not obtain approval. |
+| `FLUTTERWAVE_WALLET_DEPOSIT_FEE_BEARER` | Bonde collection-fee policy: `business` absorbs verified fees; `customer` deducts them from the verified wallet deposit. |
 
-Payout fee bands and duty are implemented in the Paystack client. They do not use an
+Payout fees are queried from Flutterwave before proof issuance and execution. They do not use an
 old flat withdrawal fee or a treasury account-number environment variable.
 
 ## Sudo: card issuing, gateway authorization and settlement
@@ -80,7 +80,7 @@ Brand/programme lists, the NGN per-currency switch, and passcode attempt/lockout
 are fixed in code and absent from manifests. Passcodes use five attempts and a fifteen-minute
 lockout.
 
-The banking-provider selector was removed: Paystack is the only current banking client.
+The banking-provider selector was removed: Flutterwave is the only current banking client.
 The old treasury account-number setting, ineffective USD enable switch, and retired
 service-vending enable/fee variables were removed. Service purchases remain disabled
 in runtime configuration until a replacement supplier is integrated.
@@ -98,7 +98,7 @@ Before releasing these changes:
    retired key records there. A normal env push upserts keys; it does not delete old ones.
 4. Deploy only after the hosted key inventory is clean. An existing deployment keeps its
    original environment snapshot; the new build requires the renamed keys.
-5. Run the provider cutover/acceptance procedure in [paystack-sudo.md](paystack-sudo.md).
+5. Run the provider cutover/acceptance procedure in [flutterwave-sudo.md](flutterwave-sudo.md).
 
 This local cleanup does not modify GitHub secrets, hosted Vercel values, provider
 configuration, stored financial records or the currently running deployment.

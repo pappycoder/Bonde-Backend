@@ -1,5 +1,5 @@
-import { PaystackBanking } from './paystack-banking.service.js';
-import { PaystackClient, fromKobo } from './paystack.client.js';
+import { FlutterwaveBanking } from './flutterwave-banking.service.js';
+import { FlutterwaveClient, fromFlutterwaveAmount } from './flutterwave.client.js';
 import { Optional } from '@nestjs/common';
 import { cardProgrammes } from './card-programmes.js';
 import { Injectable, NotFoundException } from '@nestjs/common';
@@ -14,10 +14,10 @@ import { SudoClient, object, string } from './providers.js';
 export class FinanceReconciliation {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly paystack: PaystackClient,
+    private readonly flutterwave: FlutterwaveClient,
     private readonly sudo: SudoClient,
     private readonly config: ConfigService<AppConfig, true>,
-    @Optional() private readonly paystackBanking?: PaystackBanking,
+    @Optional() private readonly flutterwaveBanking?: FlutterwaveBanking,
   ) {}
   async customer(userId: string) {
     const customer = await this.prisma.financeCustomer.findUnique({ where: { userId } });
@@ -46,15 +46,15 @@ export class FinanceReconciliation {
         update.sudoStatus = 'READY';
       }
     }
-    if (customer.bankingProvider === 'paystack' && this.paystackBanking)
-      await this.paystackBanking.reconcile(userId);
+    if (customer.bankingProvider === 'flutterwave' && this.flutterwaveBanking)
+      await this.flutterwaveBanking.reconcile(userId);
     const latest =
-      customer.bankingProvider === 'paystack'
+      customer.bankingProvider === 'flutterwave'
         ? await this.prisma.financeCustomer.findUniqueOrThrow({ where: { userId } })
         : customer;
     const ready =
       (customer.sudoId || update.sudoId) &&
-      latest.bankingProvider === 'paystack' &&
+      latest.bankingProvider === 'flutterwave' &&
       latest.bankStatus === 'READY' &&
       (latest.bankAccountId || update.bankAccountId);
     await this.prisma.financeCustomer.update({
@@ -107,16 +107,13 @@ export class FinanceReconciliation {
     }
     let available: string | null = null;
     try {
-      const rows = await this.paystack.call('/balance');
-      if (Array.isArray(rows)) {
-        const ngn = rows.map(object).find((r) => r.currency === 'NGN');
-        if (ngn) available = fromKobo(ngn.balance).toFixed(2);
-      }
+      const balance = object(await this.flutterwave.call('/balances/NGN'));
+      available = fromFlutterwaveAmount(balance.available_balance).toFixed(2);
     } catch {
       /* An unavailable balance is surfaced, never invented. */
     }
     snapshots.push({
-      provider: 'paystack',
+      provider: 'flutterwave',
       currency: 'NGN',
       accountId: 'balance',
       brands: [],

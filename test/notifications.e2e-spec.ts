@@ -3,7 +3,7 @@ import { NotificationStatus, NotificationType } from '@prisma/client';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ConfigService } from '@nestjs/config';
 import { FinanceEvents } from '../src/modules/finance/finance-events.service.js';
-import { PaystackClient } from '../src/modules/finance/paystack.client.js';
+import { FlutterwaveClient } from '../src/modules/finance/flutterwave.client.js';
 import {
   bootFinanceE2EApp,
   seedFinanceFunds,
@@ -27,7 +27,7 @@ describe('Notifications (self-service e2e)', () => {
     ctx = await bootFinanceE2EApp({
       overrides: [
         {
-          token: PaystackClient,
+          token: FlutterwaveClient,
           useValue: {
             domain: 'test',
             call: async () => ({
@@ -49,7 +49,7 @@ describe('Notifications (self-service e2e)', () => {
       ],
     });
     const config = ctx.app.get(ConfigService);
-    config.set('finance', { ...config.get('finance'), paystackDepositFeeBearer: 'business' });
+    config.set('finance', { ...config.get('finance'), flutterwaveDepositFeeBearer: 'business' });
     await truncateAll(ctx.prisma);
     await seedBaseFixtures(ctx.prisma);
     await seedFinanceFunds(ctx);
@@ -142,16 +142,16 @@ describe('Notifications (self-service e2e)', () => {
     await ctx.prisma.financeCustomer.create({
       data: {
         userId: SEED_USER_ID,
-        bankAccountId: 'paystack:test-bank-account',
-        paystackCustomerCode: 'CUS_notifications',
-        bankingProvider: 'paystack',
+        bankAccountId: 'flutterwave:test-bank-account',
+        flutterwaveCustomerCode: 'CUS_notifications',
+        bankingProvider: 'flutterwave',
         bankAccountNumber: '8061234567',
         bankStatus: 'READY',
       },
     });
     const events = ctx.app.get(FinanceEvents);
     for (const deliveryId of ['first', 'duplicate']) {
-      await events.receive('paystack', 'charge.success', 'verified-deposit', {
+      await events.receive('flutterwave', 'charge.success', 'verified-deposit', {
         sessionId: 'verified-session',
         deliveryId,
       });
@@ -160,7 +160,7 @@ describe('Notifications (self-service e2e)', () => {
     const res = await ctx.http.get('/notifications').expect(200);
     const deposits = res.body.items.filter(
       (row: { metadata: { reference?: string } }) =>
-        row.metadata?.reference === 'paystack:deposit:123',
+        row.metadata?.reference === 'flutterwave:deposit:123',
     );
     expect(deposits).toHaveLength(1);
     expect(deposits[0]).toMatchObject({

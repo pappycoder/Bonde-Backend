@@ -186,7 +186,7 @@ describe('Authorized service purchases (e2e)', () => {
     expect((await service.order(SEED_USER_ID, order.id)).status).toBe('FAILED');
     expect(await available()).toBe('10000.00');
   });
-  it('preserves old provider receipts and refuses to execute old quotes with Paystack', async () => {
+  it('preserves old provider receipts and refuses to execute old quotes with Flutterwave', async () => {
     const { order, quote: q } = await buy();
     await ctx.prisma.serviceOrder.update({
       where: { id: order.id },
@@ -245,7 +245,7 @@ describe('Authorized service purchases (e2e)', () => {
       data: { provider: 'VTPASS', status: 'PENDING' },
     });
     const migration = readFileSync(
-      'prisma/migrations/20261204120000_paystack_banking/migration.sql',
+      'prisma/migrations/20261204120000_flutterwave_banking/migration.sql',
       'utf8',
     );
     const guard = migration.match(/DO \$\$ BEGIN[\s\S]*?END \$\$;/)![0];

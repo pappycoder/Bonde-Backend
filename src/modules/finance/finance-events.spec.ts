@@ -68,7 +68,7 @@ describe('confirmed payout fee accounting', () => {
       { post } as never,
       {} as never,
       {} as never,
-      { get: () => ({ treasuryAccountNumber: 'paystack:balance' }) } as never,
+      { get: () => ({ treasuryAccountNumber: 'flutterwave:balance' }) } as never,
       {} as never,
       {} as never,
       {} as never,
@@ -76,7 +76,7 @@ describe('confirmed payout fee accounting', () => {
     await worker.settleWithdrawal(op as never, {
       paymentReference: 'op',
       amount: 100,
-      debitAccountNumber: 'paystack:balance',
+      debitAccountNumber: 'flutterwave:balance',
       creditAccountNumber: '1234567890',
       destinationInstitutionCode: 'bank',
       status: 'Completed',

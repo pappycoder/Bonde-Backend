@@ -60,10 +60,10 @@ describe('provider and purpose-specific payment environment', () => {
       SUDO_USD_SETTLEMENT_ACCOUNT_ID: 'usd-account',
       SUDO_NGN_CARD_ISSUANCE_FEE: '200.00',
       SUDO_USD_CARD_ISSUANCE_FEE: '2.00',
-      PAYSTACK_SECRET_KEY: 'sk_live_fixture',
-      PAYSTACK_DVA_PREFERRED_BANK: 'wema-bank',
-      PAYSTACK_WALLET_CARD_FUNDING_APPROVED: 'true',
-      PAYSTACK_WALLET_DEPOSIT_FEE_BEARER: 'customer',
+      FLUTTERWAVE_SECRET_KEY: 'FLWSECK-fixture-X',
+      FLUTTERWAVE_DVA_PREFERRED_BANK: '090567',
+      FLUTTERWAVE_WALLET_CARD_FUNDING_APPROVED: 'true',
+      FLUTTERWAVE_WALLET_DEPOSIT_FEE_BEARER: 'customer',
     };
     for (const [key, value] of Object.entries(vars)) vi.stubEnv(key, value);
     expect(configuration().finance).toMatchObject({
@@ -80,10 +80,10 @@ describe('provider and purpose-specific payment environment', () => {
       usdSettlementId: 'usd-account',
       ngnIssueFee: '200.00',
       usdIssueFee: '2.00',
-      paystackSecretKey: 'sk_live_fixture',
-      paystackPreferredBank: 'wema-bank',
-      paystackApproved: true,
-      paystackDepositFeeBearer: 'customer',
+      flutterwaveSecretKey: 'FLWSECK-fixture-X',
+      flutterwavePreferredBank: '090567',
+      flutterwaveApproved: true,
+      flutterwaveDepositFeeBearer: 'customer',
     });
     expect(configuration().shopping).toMatchObject({ servicesEnabled: false, serviceFee: '0.00' });
   });
@@ -94,7 +94,7 @@ describe('provider and purpose-specific payment environment', () => {
       'FINANCE_USD_ENABLED',
       'FINANCE_TREASURY_ACCOUNT_NUMBER',
       'SUDO_NGN_SETTLEMENT_ID',
-      'PAYSTACK_PREFERRED_BANK',
+      'FLUTTERWAVE_PREFERRED_BANK',
       'SERVICE_PURCHASES_ENABLED',
       'SERVICE_PURCHASE_FEE',
       'SUDO_NGN_CARD_PROGRAMMES',

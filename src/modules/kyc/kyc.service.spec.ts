@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { KycService } from './kyc.service.js';
-describe('Paystack identity status', () => {
-  const setup = (bankStatus: string, provider = 'paystack') =>
+describe('Flutterwave identity status', () => {
+  const setup = (bankStatus: string, provider = 'flutterwave') =>
     new KycService({
       financeCustomer: {
         findUnique: async () => ({
           bankStatus,
-          bankingProvider: 'paystack',
+          bankingProvider: 'flutterwave',
           identityRef: 'current-challenge',
         }),
       },

@@ -1,4 +1,4 @@
-import { PaystackBanking } from './paystack-banking.service.js';
+import { FlutterwaveBanking } from './flutterwave-banking.service.js';
 import { FinancePolicy } from './finance-policy.service.js';
 import { FinanceRetirement } from './finance-retirement.service.js';
 import { projectAllocationReturn } from './finance-projections.js';
@@ -21,7 +21,7 @@ export class FinanceEvents {
   constructor(
     private readonly prisma: PrismaService,
     private readonly ledger: LedgerService,
-    private readonly paystack: PaystackBanking,
+    private readonly flutterwave: FlutterwaveBanking,
     private readonly sudo: SudoClient,
     private readonly worker: FinanceWorker,
     private readonly config: ConfigService<AppConfig, true>,
@@ -82,20 +82,20 @@ export class FinanceEvents {
   private async processEvent(event: FinanceInbox, processFollowUps = false) {
     try {
       const ref = event.payload as Record<string, string>;
-      if (event.provider === 'paystack') {
-        if (!this.paystack) throw new ProviderError(false, 503);
-        if (['charge.dispute.create', 'refund.processed'].includes(event.eventType)) {
-          await this.paystack.risk(ref.id);
+      if (event.provider === 'flutterwave') {
+        if (!this.flutterwave) throw new ProviderError(false, 503);
+        if (event.eventType.startsWith('chargeback.')) {
+          await this.flutterwave.risk(ref.id);
           await this.prisma.financeInbox.update({
             where: { id: event.id },
-            data: { status: 'REVIEW', errorCode: 'PAYSTACK_FUNDS_REVIEW_REQUIRED' },
+            data: { status: 'REVIEW', errorCode: 'FLUTTERWAVE_FUNDS_REVIEW_REQUIRED' },
           });
           return;
         }
-        if (event.eventType === 'charge.success') await this.paystack.deposit(ref.id);
+        if (event.eventType === 'charge.completed') await this.flutterwave.deposit(ref.id);
         else if (event.eventType.startsWith('transfer.'))
-          await this.worker.reconcilePaystackWithdrawal(ref.id);
-        else await this.paystack.identityEvent(event.eventType, { customer_code: ref.id });
+          await this.worker.reconcileFlutterwaveWithdrawal(ref.id);
+        else await this.flutterwave.identityEvent(event.eventType, { reference: ref.id });
         await this.prisma.financeInbox.update({
           where: { id: event.id },
           data: { status: 'PROCESSED', errorCode: null },

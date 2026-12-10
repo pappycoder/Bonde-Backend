@@ -1,7 +1,7 @@
 import { Injectable, BadRequestException, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { AppConfig } from '../../config/configuration.js';
-import { PaystackClient, fromKobo, toKobo } from '../finance/paystack.client.js';
+import { FlutterwaveClient, fromFlutterwaveAmount } from '../finance/flutterwave.client.js';
 import { object, string } from '../finance/providers.js';
 export interface VerifiedPayment {
   id: string;
@@ -12,9 +12,9 @@ export interface VerifiedPayment {
 }
 
 @Injectable()
-export class PaystackCheckout {
+export class FlutterwaveCheckout {
   constructor(
-    private readonly client: PaystackClient,
+    private readonly client: FlutterwaveClient,
     private readonly config: ConfigService<AppConfig, true>,
   ) {}
   enabled() {
@@ -31,44 +31,45 @@ export class PaystackCheckout {
     customer: { email: string },
   ) {
     if (!this.enabled())
-      throw new ServiceUnavailableException('Paystack checkout is not configured');
+      throw new ServiceUnavailableException('Flutterwave checkout is not configured');
     if (order.currency !== 'NGN')
       throw new BadRequestException('Bank-transfer checkout supports NGN only');
     const data = object(
-      await this.client.call('/transaction/initialize', 'POST', {
-        email: customer.email,
-        amount: toKobo(order.amount),
+      await this.client.call('/payments', 'POST', {
+        customer: { email: customer.email },
+        amount: order.amount,
         currency: 'NGN',
-        reference: `bonde-billing-${order.id}`,
-        channels: ['bank_transfer'],
-        callback_url: `${this.config.get('publicUrl', { infer: true }).replace(/\/$/, '')}/api/billing/checkout/return`,
+        tx_ref: `bonde-billing-${order.id}`,
+        payment_options: 'banktransfer',
+        redirect_url: `${this.config.get('publicUrl', { infer: true }).replace(/\/$/, '')}/api/billing/checkout/return`,
       }),
     );
-    const authorizationUrl = string(data.authorization_url),
+    const authorizationUrl = string(data.link),
       url = new URL(authorizationUrl);
     if (
       url.protocol !== 'https:' ||
-      url.hostname !== 'checkout.paystack.com' ||
+      url.hostname !== 'checkout.flutterwave.com' ||
       url.username ||
       url.password ||
       url.port
     )
       throw new ServiceUnavailableException('Invalid checkout destination');
-    return { provider: 'paystack', authorizationUrl };
+    return { provider: 'flutterwave', authorizationUrl };
   }
   async verify(reference: string): Promise<VerifiedPayment> {
     const d = object(
-      await this.client.call(`/transaction/verify/${encodeURIComponent(reference)}`),
+      await this.client.call(
+        `/transactions/verify_by_reference?tx_ref=${encodeURIComponent(reference)}`,
+      ),
     );
     if (!Number.isSafeInteger(d.id) || Number(d.id) <= 0)
       throw new ServiceUnavailableException('Invalid provider transaction identifier');
     return {
-      id: `paystack:${String(d.id ?? '')}`,
-      reference: string(d.reference),
-      amount: fromKobo(d.amount).toFixed(2),
+      id: `flutterwave:${String(d.id ?? '')}`,
+      reference: string(d.tx_ref),
+      amount: fromFlutterwaveAmount(d.amount).toFixed(2),
       currency: string(d.currency),
-      successful:
-        d.status === 'success' && d.domain === this.client.domain && d.channel === 'bank_transfer',
+      successful: d.status === 'successful' && d.payment_type === 'bank_transfer',
     };
   }
 }
