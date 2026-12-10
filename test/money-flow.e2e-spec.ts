@@ -198,7 +198,7 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
     const ref =
       type === 'account.credit'
         ? String([...transfers.keys()].indexOf(String(data.sessionId)) + 1)
-        : String(data.paymentReference);
+        : String(data.paymentReference).replace(/_PMCKDU_1$/, '');
     await ctx.app
       .get(FinanceEvents)
       .receive(
@@ -391,7 +391,7 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
     payoutPending = true;
     const result = await withdraw();
     expect(result.body.status).toBe('PENDING');
-    const transfer = transfers.get(`session-${result.body.id}`)!;
+    const transfer = transfers.get(`session-${result.body.id}_PMCKDU_1`)!;
     Object.assign(transfer, { status: 'Completed', isReversed: true });
     await jobs();
     await bankEvent(transfer, 'account.debit');
@@ -413,7 +413,7 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
   it('handles a later payout reversal once and preserves its confirmed fee', async () => {
     await deposit();
     const result = await withdraw();
-    const transfer = transfers.get(`session-${result.body.id}`)!;
+    const transfer = transfers.get(`session-${result.body.id}_PMCKDU_1`)!;
     transfer.isReversed = true;
     await bankEvent(transfer, 'account.debit');
     await jobs();
@@ -429,7 +429,7 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
     await deposit();
     payoutPending = true;
     const result = await withdraw();
-    Object.assign(transfers.get(`session-${result.body.id}`)!, { status: 'Failed' });
+    Object.assign(transfers.get(`session-${result.body.id}_PMCKDU_1`)!, { status: 'Failed' });
     await jobs();
     await jobs();
     expect((await balances()).wallet).toBe('1000.00');
@@ -474,7 +474,7 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
     payoutPending = true;
     const result = await withdraw();
     config.flutterwavePreferredBank = 'titan-flutterwave';
-    Object.assign(transfers.get(`session-${result.body.id}`)!, { status: 'Completed' });
+    Object.assign(transfers.get(`session-${result.body.id}_PMCKDU_1`)!, { status: 'Completed' });
     await jobs();
     expect((await ctx.http.get(`/finance/operations/${result.body.id}`)).body.status).toBe(
       'SUCCEEDED',

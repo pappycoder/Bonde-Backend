@@ -11,6 +11,15 @@ import { Prisma } from '@prisma/client';
 import type { AppConfig } from '../../config/configuration.js';
 import { object, ProviderError } from './providers.js';
 
+export function flutterwaveTransferReference(id: string, domain: string) {
+  return domain === 'test' ? `${id}_PMCKDU_1` : id;
+}
+
+export function flutterwaveTransferOperationId(reference: string, domain: string) {
+  const id = domain === 'test' ? reference.replace(/_PMCKDU_1$/, '') : reference;
+  return /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(id) ? id : null;
+}
+
 @Injectable()
 export class FlutterwaveClient {
   constructor(

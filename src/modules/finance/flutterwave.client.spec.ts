@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createHmac } from 'node:crypto';
-import { FlutterwaveClient, fromFlutterwaveAmount } from './flutterwave.client.js';
+import {
+  FlutterwaveClient,
+  fromFlutterwaveAmount,
+  flutterwaveTransferReference,
+  flutterwaveTransferOperationId,
+} from './flutterwave.client.js';
 const secret = 'a-webhook-secret-hash';
 const client = () =>
   new FlutterwaveClient({
@@ -12,6 +17,15 @@ const client = () =>
   } as never);
 afterEach(() => vi.unstubAllGlobals());
 describe('Flutterwave v3 contract', () => {
+  it('uses the documented terminal-success reference only in sandbox', () => {
+    const id = '11111111-1111-4111-8111-111111111111';
+    expect(flutterwaveTransferReference(id, 'test')).toBe(`${id}_PMCKDU_1`);
+    expect(flutterwaveTransferReference(id, 'live')).toBe(id);
+    expect(flutterwaveTransferOperationId(`${id}_PMCKDU_1`, 'test')).toBe(id);
+    expect(flutterwaveTransferOperationId(`${id}_PMCKDU_1`, 'live')).toBeNull();
+    expect(flutterwaveTransferOperationId(id, 'test')).toBe(id);
+    expect(flutterwaveTransferOperationId('malformed_PMCKDU_1', 'test')).toBeNull();
+  });
   it('uses major currency units and rejects rounding', () => {
     expect(fromFlutterwaveAmount('100.25').toFixed(2)).toBe('100.25');
     for (const value of [-1, null, '0.001', Infinity, 'NaN'])

@@ -1,3 +1,4 @@
+import { FinanceSettlementRecovery } from './finance-settlement-recovery.service.js';
 import { FlutterwaveClient } from './flutterwave.client.js';
 import { FlutterwaveBanking } from './flutterwave-banking.service.js';
 import { ServicePurchases } from './service-purchases.service.js';
@@ -51,6 +52,7 @@ import { SudoClient } from './providers.js';
     FinanceWorker,
     FinanceAuthorizations,
     FinanceEvents,
+    FinanceSettlementRecovery,
     SudoClient,
   ],
   exports: [

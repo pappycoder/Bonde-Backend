@@ -3,7 +3,11 @@ import { FinanceRetirement } from './finance-retirement.service.js';
 import { FinancePolicy } from './finance-policy.service.js';
 import { projectAllocationReturn } from './finance-projections.js';
 import { Injectable } from '@nestjs/common';
-import { FlutterwaveClient, fromFlutterwaveAmount } from './flutterwave.client.js';
+import {
+  FlutterwaveClient,
+  fromFlutterwaveAmount,
+  flutterwaveTransferReference,
+} from './flutterwave.client.js';
 import { ConfigService } from '@nestjs/config';
 import { Prisma, type FinanceOperation } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
@@ -235,6 +239,17 @@ export class FinanceWorker {
       resolved.account_number !== command.accountNumber
     )
       throw new ProviderError(true, 400);
+    const reference = flutterwaveTransferReference(op.id, this.flutterwave.domain);
+    // Snapshot before POST so a lost response reconciles this exact provider reference.
+    await this.prisma.financeOperation.update({
+      where: { id: op.id },
+      data: {
+        request: {
+          ...object(op.request),
+          flutterwaveTransferReference: reference,
+        } as Prisma.InputJsonObject,
+      },
+    });
     const transfer = object(
       await this.flutterwave.call('/transfers', 'POST', {
         debit_currency: 'NGN',
@@ -243,7 +258,7 @@ export class FinanceWorker {
         account_bank: command.bankCode,
         account_number: command.accountNumber,
         beneficiary_name: command.accountName,
-        reference: op.id,
+        reference,
         narration: 'Bonde wallet withdrawal',
       }),
     );
@@ -268,13 +283,17 @@ export class FinanceWorker {
       !this.flutterwave
     )
       return;
-    const rows = await this.flutterwave.call(`/transfers?reference=${encodeURIComponent(op.id)}`);
+    const reference = object(op.request).flutterwaveTransferReference ?? op.id;
+    if (typeof reference !== 'string') throw new ProviderError(false, 409);
+    const rows = await this.flutterwave.call(
+      `/transfers?reference=${encodeURIComponent(reference)}`,
+    );
     if (!Array.isArray(rows) || rows.length !== 1) throw new ProviderError(false, 409);
     const d = object(rows[0]);
     const command = op.request as unknown as FinanceCommandDto;
 
     if (
-      d.reference !== op.id ||
+      d.reference !== reference ||
       d.currency !== 'NGN' ||
       d.debit_currency !== 'NGN' ||
       !fromFlutterwaveAmount(d.amount).equals(op.amount) ||

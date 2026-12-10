@@ -1,7 +1,8 @@
+import { QueueJobs } from '../../common/jobs/queue-jobs.service.js';
 import { FinancePolicy } from './finance-policy.service.js';
 import { FinanceMerchants } from './finance-merchants.service.js';
 import { FinanceRetirement } from './finance-retirement.service.js';
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { LedgerService } from './ledger.service.js';
@@ -20,6 +21,7 @@ export class FinanceAuthorizations {
     private readonly policy: FinancePolicy,
     private readonly merchants: FinanceMerchants,
     private readonly retirement: FinanceRetirement,
+    @Optional() private readonly jobs?: QueueJobs,
   ) {}
   async authorize(raw: Record<string, unknown>) {
     try {
@@ -39,6 +41,8 @@ export class FinanceAuthorizations {
       const merchantId = string(merchant.merchantId),
         mcc = string(merchant.category),
         merchantName = string(merchant.name);
+      // Publish recovery before approving: a capture callback may never arrive.
+      await this.jobs?.kick('finance');
       const responseCode = await this.prisma.$transaction(
         async (tx) => {
           const owner = await tx.card.findFirst({
