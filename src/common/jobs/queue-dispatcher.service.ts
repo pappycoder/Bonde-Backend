@@ -1,3 +1,4 @@
+import { FinanceSettlementRecovery } from '../../modules/finance/finance-settlement-recovery.service.js';
 import { Injectable } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
@@ -34,9 +35,10 @@ export class QueueDispatcher {
     switch (message.kind) {
       case 'finance': {
         if (!this.config.get('finance').enabled) return;
+        await get(FinanceSettlementRecovery).run();
         await get(FinanceEvents).run();
         await get(FinanceWorker).run();
-        const [operation, event, expiry, control] = await Promise.all([
+        const [operation, event, expiry, control, held] = await Promise.all([
           this.prisma.financeOperation.findFirst({
             where: { status: { in: ['QUEUED', 'PROCESSING', 'PENDING', 'UNKNOWN'] } },
             select: { id: true },
@@ -60,7 +62,12 @@ export class QueueDispatcher {
             orderBy: { controlExpiresAt: 'asc' },
             select: { controlExpiresAt: true },
           }),
+          this.prisma.financeAuthorization.findFirst({
+            where: { status: 'HELD' },
+            select: { id: true },
+          }),
         ]);
+        if (held) dates.push(new Date(Date.now() + 5 * 60_000));
         if (operation || event) dates.push(retryAt);
         if (expiry) dates.push(expiry.expirationDate);
         if (control?.controlExpiresAt) dates.push(control.controlExpiresAt);

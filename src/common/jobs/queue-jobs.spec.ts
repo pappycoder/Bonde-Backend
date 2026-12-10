@@ -24,6 +24,24 @@ const config = (mode = 'queue') => ({
 
 describe('durable event-driven jobs', () => {
   beforeEach(() => send.mockReset());
+  it('keeps a recovery wake while an approved purchase is held without an inbox event', async () => {
+    const run = vi.fn();
+    const schedule = vi.fn();
+    const dispatcher = new QueueDispatcher(
+      { get: () => ({ run }) } as never,
+      {
+        financeOperation: { findFirst: async () => null },
+        financeInbox: { findFirst: async () => null },
+        card: { findFirst: async () => null },
+        financeAuthorization: { findFirst: async () => ({ id: 'held' }) },
+      } as never,
+      { enabled: true, schedule } as never,
+      config() as never,
+    );
+    await dispatcher.run({ kind: 'finance', dueAt: new Date().toISOString(), attempt: 0 });
+    expect(run).toHaveBeenCalledTimes(3);
+    expect(schedule).toHaveBeenCalledWith('finance', expect.any(Date), expect.anything());
+  });
   it('isolates production and preview branch release generations', () => {
     const env = {
       VERCEL_PROJECT_ID: 'project',

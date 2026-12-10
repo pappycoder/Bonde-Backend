@@ -813,22 +813,22 @@ model FinanceCapture {
 // ---------------------------------------------------------------------------
 
 model FinanceCustomer {
-  userId            String   @id @map("user_id") @db.Uuid
-  bankingProvider   String   @default("flutterwave") @map("banking_provider")
-  paystackCustomerCode String? @unique @map("paystack_customer_code") // Historical records only
-  flutterwaveCustomerCode String? @unique @map("flutterwave_customer_code")
-  bankName          String?  @map("bank_name")
-  sudoId            String?  @unique @map("sudo_id")
-  bankAccountId     String?  @unique @map("bank_account_id")
-  bankAccountNumber String?  @unique @map("bank_account_number")
-  bankAccountName   String?  @map("bank_account_name")
-  bankCode          String?  @map("bank_code")
-  identityRef       String?  @map("identity_ref")
-  identityHash      String?  @map("identity_hash")
-  bankStatus        String   @default("PENDING") @map("bank_status")
-  sudoStatus        String   @default("PENDING") @map("sudo_status")
-  status            String   @default("PENDING")
-  updatedAt         DateTime @updatedAt @map("updated_at")
+  userId                  String   @id @map("user_id") @db.Uuid
+  bankingProvider         String   @default("flutterwave") @map("banking_provider")
+  paystackCustomerCode    String?  @unique @map("paystack_customer_code") // Historical records only
+  flutterwaveCustomerCode String?  @unique @map("flutterwave_customer_code")
+  bankName                String?  @map("bank_name")
+  sudoId                  String?  @unique @map("sudo_id")
+  bankAccountId           String?  @unique @map("bank_account_id")
+  bankAccountNumber       String?  @unique @map("bank_account_number")
+  bankAccountName         String?  @map("bank_account_name")
+  bankCode                String?  @map("bank_code")
+  identityRef             String?  @map("identity_ref")
+  identityHash            String?  @map("identity_hash")
+  bankStatus              String   @default("PENDING") @map("bank_status")
+  sudoStatus              String   @default("PENDING") @map("sudo_status")
+  status                  String   @default("PENDING")
+  updatedAt               DateTime @updatedAt @map("updated_at")
 
   user Profile @relation(fields: [userId], references: [id], onDelete: Restrict, map: "finance_customer_owner")
 
@@ -882,6 +882,9 @@ model FinanceAuthorization {
   approvalUsedAt     DateTime? @map("approval_used_at")
   createdAt          DateTime  @default(now()) @map("created_at")
   updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  settlementCheckedAt DateTime? @map("settlement_checked_at")
+  settlementPage      Int       @default(0) @map("settlement_page")
 
   captures           FinanceCapture[]
   merchantCandidates FinanceMerchantCandidate[]

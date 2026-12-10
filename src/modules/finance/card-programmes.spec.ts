@@ -156,6 +156,12 @@ describe('fixed card programmes', () => {
         brand: 'MasterCard',
         fundingSourceId: 'mc-source',
         debitAccountId: 'mc-account',
+        spendingControls: {
+          allowedCategories: [],
+          blockedCategories: [],
+          spendingLimits: [],
+          channels: { atm: false, pos: false, web: true, mobile: true },
+        },
       }),
     );
   });

@@ -130,16 +130,16 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
         cards.set(id, card);
         return card;
       }
+      if (path.startsWith('/cards/transactions/'))
+        return transactions.get(path.slice('/cards/transactions/'.length));
+      if (path.startsWith('/cards/authorizations/'))
+        return authorizationRecords.get(path.slice('/cards/authorizations/'.length));
       if (path.startsWith('/cards/')) {
         const card = cards.get(path.slice('/cards/'.length));
         if (!card) throw new Error('Unknown card');
         if (method === 'PUT') Object.assign(card, body);
         return card;
       }
-      if (path.startsWith('/transactions/'))
-        return transactions.get(path.slice('/transactions/'.length));
-      if (path.startsWith('/authorizations/'))
-        return authorizationRecords.get(path.slice('/authorizations/'.length));
       if (path.includes('/balance')) return { availableBalance: 10000 };
       throw new Error(`Unexpected Sudo request ${path}`);
     },
@@ -198,7 +198,7 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
     const ref =
       type === 'account.credit'
         ? String([...transfers.keys()].indexOf(String(data.sessionId)) + 1)
-        : String(data.paymentReference);
+        : String(data.paymentReference).replace(/_PMCKDU_1$/, '');
     await ctx.app
       .get(FinanceEvents)
       .receive(
@@ -275,7 +275,7 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
       card: { _id: card.externalReferenceId },
       merchant: { merchantId: 'merchant', category: '5411', name: 'Shop', country: 'NG' },
     };
-    authorizationRecords.set(id, { ...data, status: 'declined' });
+    authorizationRecords.set(id, { ...data, approved: false, status: 'declined' });
     return (await sudoEvent('authorization.request', data)).body.data.responseCode;
   }
   async function cardTransaction(
@@ -294,6 +294,7 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
       currency: 'NGN',
       amount,
       fee,
+      type: type === 'transaction.refund' ? 'refund' : 'capture',
     };
     transactions.set(id, data);
     await sudoEvent(type, data);
@@ -340,7 +341,7 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
         card: '280.00',
         held: '120.00',
       });
-      await cardTransaction(card, 'capture', -118, 'transaction.created', 'authorization', 2);
+      await cardTransaction(card, 'capture', -120, 'transaction.created', 'authorization', -2);
       await sudoEvent('transaction.created', { _id: 'capture' }, 'redelivery');
       await jobs();
       expect(await balances(card)).toMatchObject({
@@ -390,7 +391,7 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
     payoutPending = true;
     const result = await withdraw();
     expect(result.body.status).toBe('PENDING');
-    const transfer = transfers.get(`session-${result.body.id}`)!;
+    const transfer = transfers.get(`session-${result.body.id}_PMCKDU_1`)!;
     Object.assign(transfer, { status: 'Completed', isReversed: true });
     await jobs();
     await bankEvent(transfer, 'account.debit');
@@ -412,7 +413,7 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
   it('handles a later payout reversal once and preserves its confirmed fee', async () => {
     await deposit();
     const result = await withdraw();
-    const transfer = transfers.get(`session-${result.body.id}`)!;
+    const transfer = transfers.get(`session-${result.body.id}_PMCKDU_1`)!;
     transfer.isReversed = true;
     await bankEvent(transfer, 'account.debit');
     await jobs();
@@ -428,7 +429,7 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
     await deposit();
     payoutPending = true;
     const result = await withdraw();
-    Object.assign(transfers.get(`session-${result.body.id}`)!, { status: 'Failed' });
+    Object.assign(transfers.get(`session-${result.body.id}_PMCKDU_1`)!, { status: 'Failed' });
     await jobs();
     await jobs();
     expect((await balances()).wallet).toBe('1000.00');
@@ -473,7 +474,7 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
     payoutPending = true;
     const result = await withdraw();
     config.flutterwavePreferredBank = 'titan-flutterwave';
-    Object.assign(transfers.get(`session-${result.body.id}`)!, { status: 'Completed' });
+    Object.assign(transfers.get(`session-${result.body.id}_PMCKDU_1`)!, { status: 'Completed' });
     await jobs();
     expect((await ctx.http.get(`/finance/operations/${result.body.id}`)).body.status).toBe(
       'SUCCEEDED',

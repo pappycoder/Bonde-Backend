@@ -1,3 +1,4 @@
+import { FinanceSettlementRecovery } from './finance-settlement-recovery.service.js';
 import { FlutterwaveClient } from './flutterwave.client.js';
 import { FlutterwaveBanking } from './flutterwave-banking.service.js';
 import { FinanceMerchants } from './finance-merchants.service.js';
@@ -336,6 +337,7 @@ export class FinanceWebhooksController {
     private readonly prisma: PrismaService,
     private readonly worker: FinanceWorker,
     @Inject(MAIL_SENDER) private readonly mail: MailSender,
+    @Optional() private readonly settlementRecovery?: FinanceSettlementRecovery,
   ) {}
   @Post('webhooks/sudo')
   @Public()
@@ -415,6 +417,7 @@ export class FinanceWebhooksController {
     )
       throw new UnauthorizedException();
     this.capabilities.assertEnabled();
+    await this.settlementRecovery?.run();
     const inbox = await this.events.run();
     const operations = await this.worker.run();
     return { operations, inbox };
@@ -434,6 +437,7 @@ export class AdminFinanceController {
     private readonly reconciliation: FinanceReconciliation,
     private readonly audit: AuditLogService,
     private readonly merchants: FinanceMerchants,
+    @Optional() private readonly settlementRecovery?: FinanceSettlementRecovery,
   ) {}
   @Get('merchant-catalog') catalog() {
     return this.merchants.catalog();
@@ -588,6 +592,7 @@ export class AdminFinanceController {
       entityType: 'profile',
       entityId: p.userId,
     });
+    await this.settlementRecovery?.run();
     const inbox = await this.events.run();
     const operations = await this.worker.run();
     return { operations, inbox };
