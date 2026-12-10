@@ -125,3 +125,10 @@ Use its simulators for authorizations and reversals after creating and funding a
 through the normal Bonde passcode/proof/operation flow. Simulator funds and fixture
 identity records cannot be moved into a production ledger; production needs its own
 provider configuration, database and approved identity-verification flow.
+
+### Authorization latency
+
+Vercel functions run in `fra1`, alongside the current Supabase database in
+`eu-central-1`. Keep this placement aligned if the database moves: Sudo requires
+authorization responses within four seconds, and the authorization transaction
+performs serial ledger and policy checks. Gateway timeouts must decline by default.
