@@ -294,6 +294,7 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
       currency: 'NGN',
       amount,
       fee,
+      type: type === 'transaction.refund' ? 'refund' : 'capture',
     };
     transactions.set(id, data);
     await sudoEvent(type, data);
@@ -340,7 +341,7 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
         card: '280.00',
         held: '120.00',
       });
-      await cardTransaction(card, 'capture', -118, 'transaction.created', 'authorization', 2);
+      await cardTransaction(card, 'capture', -120, 'transaction.created', 'authorization', -2);
       await sudoEvent('transaction.created', { _id: 'capture' }, 'redelivery');
       await jobs();
       expect(await balances(card)).toMatchObject({
