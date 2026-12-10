@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { Logger } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 import { FinanceAuthorizations } from './finance-authorizations.service.js';
 const d = (n: number) => new Prisma.Decimal(n);
@@ -62,6 +63,25 @@ const raw = {
   merchant: { merchantId: 'MID', country: 'NG', name: 'Store', category: '5411' },
 };
 describe('authorization enforcement at checkout', () => {
+  it('declines database failures and logs only a bounded diagnostic code', async () => {
+    const { service, tx, ledger } = setup();
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+    tx.card.findFirst.mockRejectedValueOnce(
+      Object.assign(new Error('private connection and identity details'), { code: 'P2028' }),
+    );
+    try {
+      expect(await service.authorize(raw)).toEqual({
+        statusCode: 400,
+        data: { responseCode: '05' },
+      });
+      expect(warn).toHaveBeenCalledWith({ code: 'P2028' }, 'Card authorization failed closed');
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('private');
+      expect(ledger.post).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('declines and captures merchant evidence before any allocation check or binding', async () => {
     const { service, merchants, tx, ledger } = setup({
       type: 'MERCHANT',

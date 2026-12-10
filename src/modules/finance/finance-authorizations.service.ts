@@ -1,7 +1,7 @@
 import { FinancePolicy } from './finance-policy.service.js';
 import { FinanceMerchants } from './finance-merchants.service.js';
 import { FinanceRetirement } from './finance-retirement.service.js';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { LedgerService } from './ledger.service.js';
@@ -12,6 +12,7 @@ import { FinanceCapabilities } from './finance-capabilities.service.js';
 
 @Injectable()
 export class FinanceAuthorizations {
+  private readonly logger = new Logger(FinanceAuthorizations.name);
   constructor(
     private readonly prisma: PrismaService,
     private readonly ledger: LedgerService,
@@ -214,10 +215,20 @@ export class FinanceAuthorizations {
           await record('00', amount.isZero() ? 'VERIFIED' : 'HELD');
           return '00';
         },
-        { maxWait: 400, timeout: 2500 },
+        { maxWait: 800, timeout: 2500 },
       );
       return { statusCode: responseCode === '00' ? 200 : 400, data: { responseCode } };
-    } catch {
+    } catch (error) {
+      // Provider payloads and database errors can contain private identities or credentials.
+      const code =
+        error &&
+        typeof error === 'object' &&
+        'code' in error &&
+        typeof error.code === 'string' &&
+        /^P\d{4}$/.test(error.code)
+          ? error.code
+          : 'AUTHORIZATION_ERROR';
+      this.logger.warn({ code }, 'Card authorization failed closed');
       return { statusCode: 400, data: { responseCode: '05' } };
     }
   }
