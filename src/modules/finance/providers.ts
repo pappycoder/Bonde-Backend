@@ -6,6 +6,7 @@ export class ProviderError extends Error {
   constructor(
     readonly definitive: boolean,
     readonly status: number,
+    readonly code?: string,
   ) {
     super(definitive ? 'Provider rejected the request' : 'Provider outcome is unknown');
   }

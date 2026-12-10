@@ -70,7 +70,7 @@ export class FinanceWorker {
       else if (op.kind === 'WITHDRAW') await this.withdraw(op);
       else if (['PAUSE', 'RESUME', 'CANCEL'].includes(op.kind)) await this.lifecycle(op);
     } catch (error) {
-      if (error instanceof ProviderError && error.definitive) await this.fail(op);
+      if (error instanceof ProviderError && error.definitive) await this.fail(op, error);
       else
         await this.prisma.financeOperation.updateMany({
           where: { id, status: { in: ['PROCESSING', 'PENDING'] } },
@@ -87,7 +87,7 @@ export class FinanceWorker {
   ): Posting {
     return { key, currency: op.currency, amount, kind, ...(user ? { userId: op.userId } : {}) };
   }
-  async fail(op: FinanceOperation) {
+  async fail(op: FinanceOperation, error?: ProviderError) {
     await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM profiles WHERE id=${op.userId}::uuid FOR UPDATE`;
       const current = await tx.financeOperation.findUniqueOrThrow({ where: { id: op.id } });
@@ -101,7 +101,21 @@ export class FinanceWorker {
         await tx.card.update({ where: { id: op.cardId }, data: { status: 'CANCELLED' } });
       await tx.financeOperation.update({
         where: { id: op.id },
-        data: { status: 'FAILED', leaseUntil: null },
+        data: {
+          status: 'FAILED',
+          leaseUntil: null,
+          ...(error
+            ? {
+                request: {
+                  ...object(current.request),
+                  providerFailure: {
+                    status: error.status,
+                    code: error.code ?? 'PROVIDER_REJECTED',
+                  },
+                } as Prisma.InputJsonObject,
+              }
+            : {}),
+        },
       });
       await tx.transaction.updateMany({ where: { id: op.id }, data: { status: 'FAIL' } });
       if (op.kind === 'WITHDRAW') await this.withdrawalNotice(tx, op, 'Withdrawal failed');
