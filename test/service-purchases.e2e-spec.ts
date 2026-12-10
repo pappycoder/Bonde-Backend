@@ -245,7 +245,7 @@ describe('Authorized service purchases (e2e)', () => {
       data: { provider: 'VTPASS', status: 'PENDING' },
     });
     const migration = readFileSync(
-      'prisma/migrations/20261204120000_flutterwave_banking/migration.sql',
+      'prisma/migrations/20261204120000_paystack_banking/migration.sql',
       'utf8',
     );
     const guard = migration.match(/DO \$\$ BEGIN[\s\S]*?END \$\$;/)![0];

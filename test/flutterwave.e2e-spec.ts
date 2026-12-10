@@ -38,17 +38,15 @@ const setup = { ...legal, accountNumber: '0123456789', bankCode: '044', consent:
 describe('Flutterwave banking and Sudo issuing financial boundaries', () => {
   let ctx: BootedE2EApp;
   let call: ReturnType<typeof vi.fn>;
-  let transferStatus = 'success',
+  let transferStatus = 'SUCCESSFUL',
     loseTransfer = false,
     invalidRecipient = false;
   let payment: Record<string, unknown>;
-  let assigned = false;
   let consentComplete = false;
   const sudo = { call: vi.fn(async () => ({ _id: 'sudo-test-customer' })) };
   beforeEach(async () => {
-    assigned = false;
     consentComplete = false;
-    transferStatus = 'success';
+    transferStatus = 'SUCCESSFUL';
     loseTransfer = false;
     invalidRecipient = false;
     ctx = await bootFinanceE2EApp({
@@ -95,7 +93,7 @@ describe('Flutterwave banking and Sudo issuing financial boundaries', () => {
     };
     call = vi
       .spyOn(ctx.app.get(FlutterwaveClient), 'call')
-      .mockImplementation(async (path: string, _method?: string, value?: unknown) => {
+      .mockImplementation(async (path: string) => {
         if (path === '/bvn/verifications')
           return {
             reference: 'BVN_fixture',
@@ -113,7 +111,6 @@ describe('Flutterwave banking and Sudo issuing financial boundaries', () => {
             },
           };
         if (path === '/virtual-account-numbers') {
-          assigned = true;
           return {
             order_ref: 'VA_fixture',
             account_number: '9990000001',
@@ -289,7 +286,7 @@ describe('Flutterwave banking and Sudo issuing financial boundaries', () => {
     expect(result.status).toBe(201);
     expect(result.body.status).toBe('SUCCEEDED');
     expect(await wallet()).toBe('9925.00');
-    transferStatus = 'reversed';
+    transferStatus = 'REVERSED';
     await webhook('transfer.completed', { reference: result.body.id }).expect(200);
     await webhook('transfer.completed', { reference: result.body.id }).expect(200);
     expect(await wallet()).toBe('19925.00');

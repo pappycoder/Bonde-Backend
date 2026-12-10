@@ -13,6 +13,7 @@ import {
 const restoreEnvironment = financeTestEnvironment(5);
 afterAll(restoreEnvironment);
 import {
+  SEED_USER_EMAIL,
   SEED_OTHER_ID,
   SEED_USER_ID,
   SEED_CARD_ID,
@@ -32,17 +33,15 @@ describe('Notifications (self-service e2e)', () => {
             domain: 'test',
             call: async () => ({
               id: 123,
-              reference: 'verified-deposit',
-              domain: 'test',
-              status: 'success',
+              tx_ref: `bonde-wallet-${SEED_USER_ID}`,
+              flw_ref: 'FLW-notification-deposit-123',
+              status: 'successful',
               currency: 'NGN',
-              amount: 10000,
-              fees: 0,
-              customer: { customer_code: 'CUS_notifications' },
-              authorization: {
-                channel: 'dedicated_nuban',
-                receiver_bank_account_number: '8061234567',
-              },
+              amount: 100,
+              app_fee: 0,
+              merchant_fee: 0,
+              payment_type: 'bank_transfer',
+              customer: { email: SEED_USER_EMAIL },
             }),
           },
         },
@@ -151,7 +150,7 @@ describe('Notifications (self-service e2e)', () => {
     });
     const events = ctx.app.get(FinanceEvents);
     for (const deliveryId of ['first', 'duplicate']) {
-      await events.receive('flutterwave', 'charge.success', 'verified-deposit', {
+      await events.receive('flutterwave', 'charge.completed', '123', {
         sessionId: 'verified-session',
         deliveryId,
       });
