@@ -82,3 +82,44 @@ required and cannot fall back to the secret-hash check. Critical data is re-quer
 - [BVN consent](https://developer.flutterwave.com/docs/kyc)
 - [NGN virtual accounts](https://developer.flutterwave.com/docs/virtual-accounts/ngn)
 - [Transfers](https://developer.flutterwave.com/api/transfers/create-a-transfer)
+
+## Operator sandbox onboarding without BVN consent
+
+Direct static DVA creation succeeded with Flutterwave's documented mock BVN on
+2026-12-10, without calling `/bvn/verifications`. This confirms a sandbox option;
+it does not establish verified ownership of a live BVN or production approval.
+The normal live onboarding and KYC checks remain unchanged.
+
+`pnpm sandbox:onboard --environment production --email <test-account-email>`
+uses the selected private manifest section, but refuses execution unless the
+finance configuration, Flutterwave key, Sudo URL and immutable database marker
+all identify sandbox. The Vercel target can therefore be `production` while the
+provider/ledger environment must still be sandbox. The tool provisions real
+provider sandbox objects, records `TEST_FIXTURE` audit metadata and never writes
+`KycVerification.status=VERIFIED`. It has no public HTTP endpoint. Uncertain
+provisioning remains claimed and requires reconciliation rather than another POST.
+
+For a DVA already created during an operator probe, `--dva-result <private-json>`
+accepts its original successful attempt record (owner, wallet reference and provider
+response). It verifies the account with Flutterwave before linking it. Never use
+an unrelated provider response or modify an attempt record to bypass a claim.
+
+`pnpm sandbox:deposit --environment production --email <test-account-email>
+--amount 25000 --record /tmp/bonde-sandbox-deposit.private.json` creates a hosted
+bank-transfer test checkout. Open `checkoutUrl` from the private record, complete
+the mocked payment, then rerun the exact command to verify and deliver its signed
+notification to the configured backend. The record prevents creating a second
+checkout on retry. No wallet balance is written by the tool: the normal provider
+verification and balanced deposit journal must succeed. Keep attempt files private.
+The direct-charge sandbox simulation can return the merchant's sandbox email;
+such a payment must remain rejected when it does not match the wallet owner.
+
+Static deposits retain `bonde-wallet-{userId}` references. Individually initiated
+wallet top-ups use `bonde-wallet-{userId}-{topupId}`, with both identifiers UUIDs.
+Both formats require the same provider verification and transaction-ID deduplication.
+
+Sudo fixtures follow [Sudo's sandbox testing guide](https://docs.sudo.africa/docs/testing).
+Use its simulators for authorizations and reversals after creating and funding a card
+through the normal Bonde passcode/proof/operation flow. Simulator funds and fixture
+identity records cannot be moved into a production ledger; production needs its own
+provider configuration, database and approved identity-verification flow.

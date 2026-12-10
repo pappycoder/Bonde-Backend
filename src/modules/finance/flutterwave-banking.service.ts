@@ -247,7 +247,10 @@ export class FlutterwaveBanking {
       d.payment_type !== 'bank_transfer'
     )
       throw new ProviderError(false, 409);
-    const match = /^bonde-wallet-([a-f0-9-]{36})$/.exec(string(d.tx_ref));
+    const match =
+      /^bonde-wallet-([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})(?:-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})?$/.exec(
+        string(d.tx_ref),
+      );
     if (!match) throw new ProviderError(true, 409);
     const c = await this.prisma.financeCustomer.findUnique({ where: { userId: match[1] } });
     if (!c || c.bankingProvider !== 'flutterwave' || c.bankStatus !== 'READY')
