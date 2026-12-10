@@ -130,16 +130,16 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
         cards.set(id, card);
         return card;
       }
+      if (path.startsWith('/cards/transactions/'))
+        return transactions.get(path.slice('/cards/transactions/'.length));
+      if (path.startsWith('/cards/authorizations/'))
+        return authorizationRecords.get(path.slice('/cards/authorizations/'.length));
       if (path.startsWith('/cards/')) {
         const card = cards.get(path.slice('/cards/'.length));
         if (!card) throw new Error('Unknown card');
         if (method === 'PUT') Object.assign(card, body);
         return card;
       }
-      if (path.startsWith('/transactions/'))
-        return transactions.get(path.slice('/transactions/'.length));
-      if (path.startsWith('/authorizations/'))
-        return authorizationRecords.get(path.slice('/authorizations/'.length));
       if (path.includes('/balance')) return { availableBalance: 10000 };
       throw new Error(`Unexpected Sudo request ${path}`);
     },
@@ -275,7 +275,7 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
       card: { _id: card.externalReferenceId },
       merchant: { merchantId: 'merchant', category: '5411', name: 'Shop', country: 'NG' },
     };
-    authorizationRecords.set(id, { ...data, status: 'declined' });
+    authorizationRecords.set(id, { ...data, approved: false, status: 'declined' });
     return (await sudoEvent('authorization.request', data)).body.data.responseCode;
   }
   async function cardTransaction(

@@ -355,7 +355,7 @@ export class FinanceMerchants {
       authorizationId: string;
     }> = [];
     for (const id of data.authorizationIds) {
-      const raw = object(await this.sudo.call(`/authorizations/${encodeURIComponent(id)}`));
+      const raw = object(await this.sudo.call(`/cards/authorizations/${encodeURIComponent(id)}`));
       if (raw._id !== id) throw new BadRequestException('Invalid provider evidence');
       const card = await this.prisma.card.findFirst({
         where: { issuer: 'sudo', externalReferenceId: string(object(raw.card)._id) },

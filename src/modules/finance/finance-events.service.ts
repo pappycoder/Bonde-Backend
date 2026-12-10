@@ -130,8 +130,13 @@ export class FinanceEvents {
   }
   private async sudoEvent(inboxId: string, type: string, id: string) {
     if (type === 'authorization.declined') {
-      const data = object(await this.sudo.call(`/authorizations/${encodeURIComponent(id)}`));
-      if (data._id !== id || data.status !== 'declined') throw new ProviderError(false, 409);
+      const data = object(await this.sudo.call(`/cards/authorizations/${encodeURIComponent(id)}`));
+      if (
+        data._id !== id ||
+        data.approved !== false ||
+        !['declined', 'closed'].includes(String(data.status))
+      )
+        throw new ProviderError(false, 409);
       const auth = await this.prisma.financeAuthorization.findUnique({ where: { id } });
       if (!auth) {
         await this.prisma.financeInbox.update({
@@ -273,7 +278,7 @@ export class FinanceEvents {
     }
     if (!['transaction.created', 'transaction.refund'].includes(type))
       throw new ProviderError(true, 400);
-    const data = object(await this.sudo.call(`/transactions/${encodeURIComponent(id)}`));
+    const data = object(await this.sudo.call(`/cards/transactions/${encodeURIComponent(id)}`));
     if (data._id !== id) throw new ProviderError(true, 400);
     const cardId = typeof data.card === 'string' ? data.card : string(object(data.card)._id);
     const card = await this.prisma.card.findFirst({
