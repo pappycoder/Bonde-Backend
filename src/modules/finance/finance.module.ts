@@ -1,5 +1,5 @@
-import { PaystackClient } from './paystack.client.js';
-import { PaystackBanking } from './paystack-banking.service.js';
+import { FlutterwaveClient } from './flutterwave.client.js';
+import { FlutterwaveBanking } from './flutterwave-banking.service.js';
 import { ServicePurchases } from './service-purchases.service.js';
 import { ServicePurchasesController } from './service-purchases.controller.js';
 import { ServiceProviderClient } from './service-provider.client.js';
@@ -35,8 +35,8 @@ import { SudoClient } from './providers.js';
     AdminFinanceController,
   ],
   providers: [
-    PaystackClient,
-    PaystackBanking,
+    FlutterwaveClient,
+    FlutterwaveBanking,
     ServicePurchases,
     ServiceProviderClient,
     FinancePolicy,
@@ -54,8 +54,8 @@ import { SudoClient } from './providers.js';
     SudoClient,
   ],
   exports: [
-    PaystackClient,
-    PaystackBanking,
+    FlutterwaveClient,
+    FlutterwaveBanking,
     FinanceEvents,
     ServicePurchases,
     FinancePolicy,

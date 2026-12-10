@@ -4,7 +4,7 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { PaystackClient } from '../finance/paystack.client.js';
+import { FlutterwaveClient } from '../finance/flutterwave.client.js';
 import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { FinanceCapabilities } from '../finance/finance-capabilities.service.js';
@@ -13,7 +13,7 @@ import { object, string } from '../finance/providers.js';
 @Injectable()
 export class BankAccountsService {
   constructor(
-    private readonly client: PaystackClient,
+    private readonly client: FlutterwaveClient,
     private readonly capabilities: FinanceCapabilities,
     private readonly prisma: PrismaService,
   ) {}

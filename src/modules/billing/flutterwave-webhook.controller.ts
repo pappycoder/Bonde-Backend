@@ -1,0 +1,54 @@
+import {
+  Body,
+  Controller,
+  Headers,
+  HttpCode,
+  Post,
+  Req,
+  type RawBodyRequest,
+} from '@nestjs/common';
+import { SkipThrottle } from '@nestjs/throttler';
+import { ApiTags } from '@nestjs/swagger';
+import type { Request } from 'express';
+import { Public } from '../auth/decorators/public.decorator.js';
+import { FlutterwaveClient } from '../finance/flutterwave.client.js';
+import { FinanceEvents } from '../finance/finance-events.service.js';
+import { object, string } from '../finance/providers.js';
+import { BillingService } from './billing.service.js';
+
+@ApiTags('finance-webhooks')
+@Controller('finance/webhooks')
+export class FlutterwaveWebhookController {
+  constructor(
+    private readonly client: FlutterwaveClient,
+    private readonly events: FinanceEvents,
+    private readonly billing: BillingService,
+  ) {}
+  @Post('flutterwave')
+  @Public()
+  @SkipThrottle()
+  @HttpCode(200)
+  async receive(
+    @Req() request: RawBodyRequest<Request>,
+    @Headers('verif-hash') signature: string | undefined,
+    @Headers('flutterwave-signature') signedHeader: string | undefined,
+    @Body() body: Record<string, unknown>,
+  ) {
+    this.client.verifySignature(request.rawBody, signature, signedHeader);
+    const type = string(body.event),
+      data = object(body.data);
+    if (type.startsWith('chargeback.')) {
+      await this.events.receive('flutterwave', type, String(data.id), {}, true);
+    } else if (type === 'charge.completed') {
+      const reference = string(data.tx_ref);
+      if (reference.startsWith('bonde-billing-'))
+        await this.billing.providerEvent(reference, 'flutterwave');
+      else await this.events.receive('flutterwave', type, String(data.id), {}, true);
+    } else if (type === 'transfer.completed') {
+      const reference = string(data.reference);
+      if (/^[a-f0-9-]{36}$/.test(reference))
+        await this.events.receive('flutterwave', type, reference, {}, true);
+    }
+    return { received: true };
+  }
+}

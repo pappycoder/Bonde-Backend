@@ -4,12 +4,12 @@ import { Module } from '@nestjs/common';
 import { PasscodeModule } from '../passcode/passcode.module.js';
 import { BillingController } from './billing.controller.js';
 import { BillingService } from './billing.service.js';
-import { PaystackCheckout } from './paystack-checkout.service.js';
-import { PaystackWebhookController } from './paystack-webhook.controller.js';
+import { FlutterwaveCheckout } from './flutterwave-checkout.service.js';
+import { FlutterwaveWebhookController } from './flutterwave-webhook.controller.js';
 @Module({
   imports: [PasscodeModule, AiCreditsModule],
-  controllers: [BillingController, PaystackWebhookController],
-  providers: [PaystackCheckout, BillingService, BillingRenewalService],
+  controllers: [BillingController, FlutterwaveWebhookController],
+  providers: [FlutterwaveCheckout, BillingService, BillingRenewalService],
   exports: [BillingService],
 })
 export class BillingModule {}

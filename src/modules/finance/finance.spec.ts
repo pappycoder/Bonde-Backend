@@ -14,12 +14,15 @@ describe('live money boundaries', () => {
     const banking = {
       enabled: true,
       environment: 'sandbox',
-      paystackSecretKey: 'sk_test_fixture',
-      paystackPreferredBank: 'test-bank',
+      flutterwaveSecretKey: 'FLWSECK_TEST-fixture-X',
+      flutterwavePreferredBank: '090567',
     };
     const capabilities = (overrides = {}) =>
       new FinanceCapabilities({ get: () => ({ ...banking, ...overrides }) } as never);
     expect(() => capabilities().assertBanking()).not.toThrow();
+    expect(capabilities().view()).toMatchObject({ bankingConfigured: true, configured: false });
+    expect(capabilities({ enabled: false }).view().bankingConfigured).toBe(false);
+    expect(capabilities({ environment: 'production' }).view().bankingConfigured).toBe(false);
     expect(() => capabilities({ enabled: false }).assertBanking()).toThrow();
     expect(() => capabilities({ environment: 'production' }).assertBanking()).toThrow();
   });
@@ -212,12 +215,12 @@ describe('worker crash recovery', () => {
   it('does not send a second provider request when an operation was already claimed', async () => {
     const prisma = { financeOperation: { updateMany: vi.fn(async () => ({ count: 0 })) } };
     const sudo = { call: vi.fn() },
-      paystack = { call: vi.fn() };
+      flutterwave = { call: vi.fn() };
     const worker = new FinanceWorker(
       prisma as never,
       {} as never,
       sudo as never,
-      paystack as never,
+      flutterwave as never,
       {} as never,
       {} as never,
 
@@ -226,7 +229,7 @@ describe('worker crash recovery', () => {
     );
     await worker.process('already-running');
     expect(sudo.call).not.toHaveBeenCalled();
-    expect(paystack.call).not.toHaveBeenCalled();
+    expect(flutterwave.call).not.toHaveBeenCalled();
   });
   it('quarantines retired withdrawals without contacting a provider or releasing funds', async () => {
     const prisma = {
@@ -236,12 +239,12 @@ describe('worker crash recovery', () => {
       },
       $transaction: vi.fn(),
     };
-    const paystack = { call: vi.fn(), resolve: vi.fn() };
+    const flutterwave = { call: vi.fn(), resolve: vi.fn() };
     const worker = new FinanceWorker(
       prisma as never,
       {} as never,
       {} as never,
-      paystack as never,
+      flutterwave as never,
       {} as never,
       {} as never,
       {} as never,
@@ -257,8 +260,8 @@ describe('worker crash recovery', () => {
         },
       }),
     );
-    expect(paystack.call).not.toHaveBeenCalled();
-    expect(paystack.resolve).not.toHaveBeenCalled();
+    expect(flutterwave.call).not.toHaveBeenCalled();
+    expect(flutterwave.resolve).not.toHaveBeenCalled();
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
   it('keeps an uncertain operation reserved and does not issue a refund', async () => {
@@ -267,7 +270,7 @@ describe('worker crash recovery', () => {
       kind: 'WITHDRAW',
       status: 'PROCESSING',
       request: {
-        bankingProvider: 'paystack',
+        bankingProvider: 'flutterwave',
         bankCode: 'bank',
         accountNumber: '1234567890',
         accountName: 'User',
@@ -282,7 +285,7 @@ describe('worker crash recovery', () => {
       },
       $transaction: vi.fn(),
     };
-    const paystack = {
+    const flutterwave = {
       resolve: vi.fn(async () => {
         throw new Error('network timeout');
       }),
@@ -294,7 +297,7 @@ describe('worker crash recovery', () => {
       prisma as never,
       {} as never,
       {} as never,
-      paystack as never,
+      flutterwave as never,
       {} as never,
       {} as never,
 

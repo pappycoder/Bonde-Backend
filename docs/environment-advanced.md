@@ -55,9 +55,9 @@ hostnames. Missing either disables the search tool while other AI flows still wo
 
 ## Finance and production
 
-Paystack banking and checkout use `PAYSTACK_SECRET_KEY`, `PAYSTACK_DVA_PREFERRED_BANK`,
-`PAYSTACK_WALLET_CARD_FUNDING_APPROVED` and `PAYSTACK_WALLET_DEPOSIT_FEE_BEARER`. Provider secrets are
-backend-only and environment-isolated. See [Paystack + Sudo](paystack-sudo.md).
+Flutterwave banking and checkout use `FLUTTERWAVE_SECRET_KEY`, `FLUTTERWAVE_DVA_PREFERRED_BANK`,
+`FLUTTERWAVE_WALLET_CARD_FUNDING_APPROVED` and `FLUTTERWAVE_WALLET_DEPOSIT_FEE_BEARER`. Provider secrets are
+backend-only and environment-isolated. See [Flutterwave + Sudo](flutterwave-sudo.md).
 
 Sandbox is the default. Live activation requires a separate live key, written approval,
 verified fees, funded Sudo settlement accounts and the existing finance gates. USD cards

@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service.js';
 
-/** Banking identity status is owned by the verified Paystack onboarding flow. */
+/** Banking identity status is owned by the verified Flutterwave onboarding flow. */
 @Injectable()
 export class KycService {
   constructor(private readonly prisma: PrismaService) {}
@@ -12,9 +12,9 @@ export class KycService {
     ]);
     const ref = verification?.providerRef as { bankIdentityId?: unknown } | null;
     const verified =
-      customer?.bankingProvider === 'paystack' &&
+      customer?.bankingProvider === 'flutterwave' &&
       customer.bankStatus === 'READY' &&
-      verification?.provider === 'paystack' &&
+      verification?.provider === 'flutterwave' &&
       verification.status === 'VERIFIED' &&
       ref?.bankIdentityId === customer.identityRef;
     return {

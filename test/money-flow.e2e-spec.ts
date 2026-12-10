@@ -1,4 +1,4 @@
-import { PaystackClient } from '../src/modules/finance/paystack.client.js';
+import { FlutterwaveClient } from '../src/modules/finance/flutterwave.client.js';
 import { FinanceEvents } from '../src/modules/finance/finance-events.service.js';
 import { afterAll, afterEach, beforeEach, describe, expect } from 'vitest';
 import { ConfigService } from '@nestjs/config';
@@ -7,7 +7,13 @@ import type { AppConfig } from '../src/config/configuration.js';
 import { FinanceWorker } from '../src/modules/finance/finance-worker.service.js';
 import { SudoClient } from '../src/modules/finance/providers.js';
 import { PasscodeService } from '../src/modules/passcode/passcode.service.js';
-import { SEED_USER_ID, seedBaseFixtures, truncateAll, type BootedE2EApp } from './e2e-app.js';
+import {
+  SEED_USER_EMAIL,
+  SEED_USER_ID,
+  seedBaseFixtures,
+  truncateAll,
+  type BootedE2EApp,
+} from './e2e-app.js';
 import { bootFinanceE2EApp, financeTestEnvironment } from './finance-fixtures.js';
 
 const restore = financeTestEnvironment(6);
@@ -26,42 +32,40 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
   let transferPosts: number;
   let lostResponse: boolean;
   let payoutPending: boolean;
-  const paystack = {
+  const flutterwave = {
     domain: 'test',
     enabled: () => true,
+    withdrawalFee: async () => '10.00',
     resolve: async () => ({ account_number: recipient, account_name: 'Recipient' }),
     call: async (
       path: string,
       method = 'GET',
       body?: Record<string, unknown>,
     ): Promise<unknown> => {
-      if (path.startsWith('/transaction/verify/')) {
-        const reference = decodeURIComponent(path.split('/').at(-1)!);
-        const d = transfers.get(reference)!;
+      if (path.startsWith('/transactions/')) {
+        const id = Number(path.split('/')[2]);
+        const d = [...transfers.values()][id - 1];
         return {
-          id: [...transfers.keys()].indexOf(reference) + 1,
-          reference,
-          domain: 'test',
-          status: 'success',
+          id,
+          tx_ref: `bonde-wallet-${SEED_USER_ID}`,
+          flw_ref: `flw-${id}`,
+          status: 'successful',
           currency: 'NGN',
-          amount: Number(d.amount) * 100,
-          fees: Number(d.fees ?? 0) * 100,
-          customer: { customer_code: 'CUS_qa' },
-          authorization: {
-            channel: 'dedicated_nuban',
-            receiver_bank_account_number: depositNumber,
-          },
+          amount: Number(d.amount),
+          app_fee: Number(d.fees ?? 0),
+          merchant_fee: 0,
+          payment_type: 'bank_transfer',
+          customer: { email: SEED_USER_EMAIL },
         };
       }
-      if (path === '/transferrecipient') return { recipient_code: 'RCP_qa' };
-      if (path === '/transfer' && method === 'POST') {
+      if (path === '/transfers' && method === 'POST') {
         transferPosts++;
         const id = String(body!.reference);
         transfers.set(`session-${id}`, {
           _id: `transfer-${id}`,
           sessionId: `session-${id}`,
           paymentReference: id,
-          amount: Number(body!.amount) / 100,
+          amount: Number(body!.amount),
           debitAccountNumber: treasury,
           creditAccountNumber: recipient,
           destinationInstitutionCode: 'bank',
@@ -72,33 +76,29 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
           lostResponse = false;
           throw new Error('Response lost after transfer');
         }
-        return { transfer_code: `transfer-${id}` };
+        return { id: 1234 };
       }
-      if (path.startsWith('/transfer/verify/')) {
-        const id = path.split('/').at(-1)!;
+      if (path.startsWith('/transfers?')) {
+        const id = decodeURIComponent(path.split('reference=')[1]);
         const d = transfers.get(`session-${id}`)!;
-        return {
-          reference: id,
-          domain: 'test',
-          currency: 'NGN',
-          source: 'balance',
-          amount: Number(d.amount) * 100,
-          fee: Number(d.fees) * 100,
-          status: d.isReversed
-            ? 'reversed'
-            : d.status === 'Completed'
-              ? 'success'
-              : d.status === 'Failed'
-                ? 'failed'
-                : 'pending',
-          recipient: {
-            recipient_code: 'RCP_qa',
-            details: {
-              account_number: d.creditAccountNumber,
-              bank_code: d.destinationInstitutionCode,
-            },
+        return [
+          {
+            reference: id,
+            currency: 'NGN',
+            debit_currency: 'NGN',
+            amount: Number(d.amount),
+            fee: Number(d.fees),
+            status: d.isReversed
+              ? 'REVERSED'
+              : d.status === 'Completed'
+                ? 'SUCCESSFUL'
+                : d.status === 'Failed'
+                  ? 'FAILED'
+                  : 'PENDING',
+            account_number: d.creditAccountNumber,
+            bank_code: d.destinationInstitutionCode,
           },
-        };
+        ];
       }
       throw new Error(`Unexpected bank request ${path}`);
     },
@@ -154,7 +154,7 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
     payoutPending = false;
     ctx = await bootFinanceE2EApp({
       overrides: [
-        { token: PaystackClient, useValue: paystack },
+        { token: FlutterwaveClient, useValue: flutterwave },
         { token: SudoClient, useValue: sudo },
       ],
     });
@@ -180,9 +180,9 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
         sudoStatus: 'READY',
         bankStatus: 'READY',
         sudoId: 'customer',
-        bankAccountId: 'paystack:deposit-id',
-        paystackCustomerCode: 'CUS_qa',
-        bankingProvider: 'paystack',
+        bankAccountId: 'flutterwave:deposit-id',
+        flutterwaveCustomerCode: 'CUS_qa',
+        bankingProvider: 'flutterwave',
         bankAccountNumber: depositNumber,
       },
     });
@@ -195,12 +195,15 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
     return ctx.raw.post('/finance/jobs').set('Authorization', 'Bearer test-jobs').expect(200);
   }
   async function bankEvent(data: Record<string, unknown>, type: string) {
-    const ref = type === 'account.credit' ? String(data.sessionId) : String(data.paymentReference);
+    const ref =
+      type === 'account.credit'
+        ? String([...transfers.keys()].indexOf(String(data.sessionId)) + 1)
+        : String(data.paymentReference);
     await ctx.app
       .get(FinanceEvents)
       .receive(
-        'paystack',
-        type === 'account.credit' ? 'charge.success' : 'transfer.success',
+        'flutterwave',
+        type === 'account.credit' ? 'charge.completed' : 'transfer.completed',
         ref,
         { status: String(data.status), reversed: String(data.isReversed ?? false) },
         true,
@@ -326,7 +329,7 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
       await jobs();
       expect((await balances()).wallet).toBe('1000.00');
       expect(
-        await ctx.prisma.financeJournal.count({ where: { reference: 'paystack:deposit:1' } }),
+        await ctx.prisma.financeJournal.count({ where: { reference: 'flutterwave:deposit:1' } }),
       ).toBe(1);
       const card = await issue(brand);
       await fund(card);
@@ -469,7 +472,7 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
     await deposit();
     payoutPending = true;
     const result = await withdraw();
-    config.paystackPreferredBank = 'titan-paystack';
+    config.flutterwavePreferredBank = 'titan-flutterwave';
     Object.assign(transfers.get(`session-${result.body.id}`)!, { status: 'Completed' });
     await jobs();
     expect((await ctx.http.get(`/finance/operations/${result.body.id}`)).body.status).toBe(

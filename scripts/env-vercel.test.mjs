@@ -145,7 +145,7 @@ test('database, banking, auth and encryption variables cannot be shared', () => 
     'NEXT_PUBLIC_API_URL',
     'DIRECT_URL',
     'SUDO_API_KEY',
-    'PAYSTACK_SECRET_KEY',
+    'FLUTTERWAVE_SECRET_KEY',
     'CARD_ENCRYPTION_KEY',
     'SUPABASE_SERVICE_ROLE_KEY',
     'BONDE_JOBS_AUTH_TOKEN',
@@ -233,9 +233,9 @@ function productionSandboxManifest() {
     ALLOW_PRODUCTION_SANDBOX: 'true',
     BONDE_PAYMENTS_ENABLED: 'true',
     BONDE_PAYMENTS_ENVIRONMENT: 'sandbox',
-    PAYSTACK_SECRET_KEY: 'sk_test_fixture',
-    PAYSTACK_WEBHOOK_SIGNING_SECRET: 'whsec_fixture',
-    PAYSTACK_DVA_PREFERRED_BANK: 'test-bank',
+    FLUTTERWAVE_SECRET_KEY: 'FLWSECK_TEST-fixture-X',
+    FLUTTERWAVE_WEBHOOK_SIGNING_SECRET: 'fixture-webhook-secret',
+    FLUTTERWAVE_DVA_PREFERRED_BANK: '090567',
     SUDO_BASE_URL: 'https://api.sandbox.sudo.cards',
   };
   return m;
@@ -406,12 +406,12 @@ test('CI reads metadata directly without decrypting or retaining values', async 
   );
 });
 
-test('Paystack secrets cannot be shared across environments or exported in a public build', () => {
+test('Flutterwave secrets cannot be shared across environments or exported in a public build', () => {
   const shared = base();
-  shared.shared.PAYSTACK_SECRET_KEY = 'sk_test_fixture';
+  shared.shared.FLUTTERWAVE_SECRET_KEY = 'FLWSECK_TEST-fixture-X';
   assert.throws(() => normalize(shared), /Environment-specific/);
   const publicBuild = base();
-  publicBuild.preview.NEXT_PUBLIC_PAYSTACK_SECRET_KEY = 'sk_test_fixture';
+  publicBuild.preview.NEXT_PUBLIC_FLUTTERWAVE_SECRET_KEY = 'FLWSECK_TEST-fixture-X';
   assert.throws(() => normalize(publicBuild), /Server credential/);
 });
 
@@ -432,11 +432,11 @@ test('retired payment variables cannot re-enter a manifest', () => {
   }
 });
 
-test('Paystack validation applies without a selectable banking provider', () => {
+test('Flutterwave validation applies without a selectable banking provider', () => {
   const m = productionSandboxManifest();
-  delete m.production.PAYSTACK_SECRET_KEY;
+  delete m.production.FLUTTERWAVE_SECRET_KEY;
   assert.throws(() => validateDeployment(m, 'production'), /matching key/);
-  m.production.PAYSTACK_SECRET_KEY = 'sk_live_fixture';
+  m.production.FLUTTERWAVE_SECRET_KEY = 'FLWSECK-fixture-X';
   assert.throws(() => validateDeployment(m, 'production'), /key does not match/);
 });
 
@@ -445,7 +445,7 @@ test('renamed job and issuer credentials cannot enter a public build', () => {
     'NEXT_PUBLIC_BONDE_JOBS_AUTH_TOKEN',
     'NEXT_PUBLIC_SUDO_WEBHOOK_AUTH_TOKEN',
     'NEXT_PUBLIC_SUDO_API_KEY',
-    'NEXT_PUBLIC_PAYSTACK_WEBHOOK_SIGNING_SECRET',
+    'NEXT_PUBLIC_FLUTTERWAVE_WEBHOOK_SIGNING_SECRET',
   ]) {
     const m = {
       version: 1,
@@ -458,10 +458,18 @@ test('renamed job and issuer credentials cannot enter a public build', () => {
   }
 });
 
-test('Paystack supports verified legacy delivery until a signing secret is configured', () => {
+test('Flutterwave validates the configured dashboard webhook secret hash', () => {
   const m = productionSandboxManifest();
-  delete m.production.PAYSTACK_WEBHOOK_SIGNING_SECRET;
+  delete m.production.FLUTTERWAVE_WEBHOOK_SIGNING_SECRET;
   assert.doesNotThrow(() => validateDeployment(m, 'production'));
-  m.production.PAYSTACK_WEBHOOK_SIGNING_SECRET = 'sk_test_wrong-kind';
+  m.production.FLUTTERWAVE_WEBHOOK_SIGNING_SECRET = 'short';
   assert.throws(() => validateDeployment(m, 'production'), /WEBHOOK_SIGNING_SECRET/);
+});
+
+test('rejects all retired provider variables, including Safe Haven variants', () => {
+  for (const key of ['PAYSTACK_PUBLIC_KEY', 'SAFEHAVEN_CLIENT_ID', 'SAFE_HAVEN_PRIVATE_KEY']) {
+    const manifest = base();
+    manifest.preview[key] = 'fixture';
+    assert.throws(() => normalize(manifest), /Retired payment variable/);
+  }
 });

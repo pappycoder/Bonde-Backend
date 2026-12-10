@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import { BillingService } from '../src/modules/billing/billing.service.js';
 import { billingDate } from '../src/modules/billing/billing.catalog.js';
-import { PaystackCheckout } from '../src/modules/billing/paystack-checkout.service.js';
+import { FlutterwaveCheckout } from '../src/modules/billing/flutterwave-checkout.service.js';
 import { StorageService } from '../src/common/storage/storage.service.js';
 import { ChatAgent } from '../src/modules/chats/chat-agent.js';
 import { QueueJobs } from '../src/common/jobs/queue-jobs.service.js';
@@ -18,7 +18,7 @@ import {
 import { bootFinanceE2EApp, seedFinanceFunds, financeTestEnvironment } from './finance-fixtures.js';
 const restore = financeTestEnvironment(13);
 afterAll(restore);
-describe('Paystack bank-transfer payments, annual allowances and private chat files', () => {
+describe('Flutterwave bank-transfer payments, annual allowances and private chat files', () => {
   let ctx: BootedE2EApp;
   beforeEach(async () => {
     ctx = await bootFinanceE2EApp();
@@ -48,11 +48,11 @@ describe('Paystack bank-transfer payments, annual allowances and private chat fi
     return response.body.id as string;
   }
   it('verifies bank-transfer money exactly once across callback/reconcile races without debiting the wallet', async () => {
-    const provider = ctx.app.get(PaystackCheckout);
+    const provider = ctx.app.get(FlutterwaveCheckout);
     vi.spyOn(provider, 'enabled').mockReturnValue(true);
     vi.spyOn(provider, 'checkout').mockReturnValue({
-      provider: 'paystack',
-      authorizationUrl: 'https://checkout.paystack.com/fixture',
+      provider: 'flutterwave',
+      authorizationUrl: 'https://checkout.flutterwave.com/fixture',
     } as never);
     const id = await order('starter-10', 'BANK_TRANSFER');
     const pending = await ctx.http
@@ -60,19 +60,19 @@ describe('Paystack bank-transfer payments, annual allowances and private chat fi
       .send({ passcode: '1234' })
       .expect(201);
     expect(pending.body.status).toBe('PENDING');
-    expect(pending.body.checkout.authorizationUrl).toBe('https://checkout.paystack.com/fixture');
+    expect(pending.body.checkout.authorizationUrl).toBe('https://checkout.flutterwave.com/fixture');
     expect(await ctx.prisma.financeJournal.count({ where: { reference: `billing:${id}` } })).toBe(
       0,
     );
     vi.spyOn(provider, 'verify').mockResolvedValue({
-      id: 'paystack:9010',
+      id: 'flutterwave:9010',
       reference: `bonde-billing-${id}`,
       amount: '5000.00',
       currency: 'NGN',
       successful: true,
     });
     await ctx.http
-      .post('/billing/webhooks/paystack')
+      .post('/billing/webhooks/flutterwave')
       .set('x-webhook-token', 'invalid-token')
       .send({ data: { referenceCode: `bonde-billing-${id}` } })
       .expect(404);
@@ -98,16 +98,16 @@ describe('Paystack bank-transfer payments, annual allowances and private chat fi
     await ctx.http.post(`/billing/orders/${id}/reconcile`).send({}).expect(404);
   });
   it('rejects a mismatched external settlement and preserves an uncertain checkout for recovery', async () => {
-    const provider = ctx.app.get(PaystackCheckout);
+    const provider = ctx.app.get(FlutterwaveCheckout);
     vi.spyOn(provider, 'enabled').mockReturnValue(true);
     vi.spyOn(provider, 'checkout').mockReturnValue({
-      provider: 'paystack',
-      authorizationUrl: 'https://checkout.paystack.com/fixture',
+      provider: 'flutterwave',
+      authorizationUrl: 'https://checkout.flutterwave.com/fixture',
     } as never);
     const id = await order('starter-10', 'BANK_TRANSFER');
     await ctx.http.post(`/billing/orders/${id}/confirm`).send({ passcode: '1234' }).expect(201);
     vi.spyOn(provider, 'verify').mockResolvedValue({
-      id: 'paystack:9010',
+      id: 'flutterwave:9010',
       reference: `bonde-billing-${id}`,
       amount: '1.00',
       currency: 'NGN',
@@ -165,11 +165,11 @@ describe('Paystack bank-transfer payments, annual allowances and private chat fi
     expect(await billing.nextAnnualCreditAt()).toEqual(billingDate(anchor, 3));
   });
   it('does not turn a pending bank-transfer Premium checkout into a second wallet charge', async () => {
-    const provider = ctx.app.get(PaystackCheckout);
+    const provider = ctx.app.get(FlutterwaveCheckout);
     vi.spyOn(provider, 'enabled').mockReturnValue(true);
     vi.spyOn(provider, 'checkout').mockReturnValue({
-      provider: 'paystack',
-      authorizationUrl: 'https://checkout.paystack.com/fixture',
+      provider: 'flutterwave',
+      authorizationUrl: 'https://checkout.flutterwave.com/fixture',
     } as never);
     const external = await order('premium-annual', 'BANK_TRANSFER');
     await ctx.http
@@ -186,7 +186,7 @@ describe('Paystack bank-transfer payments, annual allowances and private chat fi
       ).balance.toFixed(2),
     ).toBe('200000.00');
     vi.spyOn(provider, 'verify').mockResolvedValue({
-      id: 'paystack:9013',
+      id: 'flutterwave:9013',
       reference: `bonde-billing-${external}`,
       amount: '72000.00',
       currency: 'NGN',

@@ -1,10 +1,10 @@
 export interface FinanceConfig {
-  bankingProvider?: 'paystack';
-  paystackSecretKey?: string;
-  paystackWebhookSigningSecret?: string;
-  paystackPreferredBank?: string;
-  paystackApproved?: boolean;
-  paystackDepositFeeBearer?: 'business' | 'customer';
+  bankingProvider?: 'flutterwave';
+  flutterwaveSecretKey?: string;
+  flutterwaveWebhookSigningSecret?: string;
+  flutterwavePreferredBank?: string;
+  flutterwaveApproved?: boolean;
+  flutterwaveDepositFeeBearer?: 'business' | 'customer';
   enabled: boolean;
   environment: 'sandbox' | 'production';
   ngnEnabled: boolean;
