@@ -144,7 +144,12 @@ export class FinanceWorker {
         fundingSourceId: programme.fundingSourceId,
         debitAccountId: programme.settlementId,
         metadata: { bondeOperationId: op.id },
-        spendingControls: { channels: { atm: false, pos: false, web: true, mobile: true } },
+        spendingControls: {
+          allowedCategories: [],
+          blockedCategories: [],
+          spendingLimits: [],
+          channels: { atm: false, pos: false, web: true, mobile: true },
+        },
       }),
     );
     // Persist the provider identifier before finalizing balances: reconciliation can safely finish later.
