@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Prisma } from '@prisma/client';
-import { FinanceEvents } from './finance-events.service.js';
+import { FinanceEvents, sudoTransactionAmount } from './finance-events.service.js';
 import { FinanceWorker } from './finance-worker.service.js';
 const decimal = (value: string) => new Prisma.Decimal(value);
 describe('retired provider event fencing', () => {
@@ -96,5 +96,72 @@ describe('confirmed payout fee accounting', () => {
     expect(lines.reduce((sum, line) => sum.add(line.amount), decimal('0')).isZero()).toBe(true);
     expect(lines.some((line) => line.key === 'wallet:user:NGN' && line.amount.lt(0))).toBe(false);
     expect(tx.financeInbox.upsert).toHaveBeenCalled();
+  });
+});
+
+describe('Sudo signed transaction totals', () => {
+  it.each([
+    ['transaction.created', 'capture', -1005.38, -5, -0.38],
+    ['transaction.refund', 'refund', 1005.38, 5, 0.38],
+  ])(
+    'books the verified %s total once including its fee components',
+    (event, type, amount, fee, vat) => {
+      expect(sudoTransactionAmount({ type, amount, fee, vat }, event).toFixed(2)).toBe('1005.38');
+    },
+  );
+  it.each([
+    ['transaction.created', 'capture', 100],
+    ['transaction.refund', 'refund', -100],
+    ['transaction.created', 'refund', -100],
+    ['transaction.refund', 'capture', 100],
+    ['transaction.created', 'capture', 'NaN'],
+    ['transaction.created', 'capture', '-1.001'],
+  ])('rejects inconsistent or invalid provider accounting: %s %s %s', (event, type, amount) => {
+    expect(() => sudoTransactionAmount({ type, amount }, event)).toThrow();
+  });
+});
+
+describe('Sudo provider readback contracts', () => {
+  it.each([
+    [
+      'transaction.created',
+      '/cards/transactions/provider-id',
+      { card: 'unknown', currency: 'NGN' },
+    ],
+    [
+      'authorization.declined',
+      '/cards/authorizations/provider-id',
+      { status: 'closed', approved: false },
+    ],
+  ])('verifies %s using the documented card resource route', async (eventType, route, data) => {
+    const update = vi.fn();
+    const call = vi.fn(async () => ({ _id: 'provider-id', ...data }));
+    const events = new FinanceEvents(
+      {
+        financeInbox: {
+          findMany: vi.fn(async () => [
+            { id: 'inbox', provider: 'sudo', eventType, payload: { id: 'provider-id' } },
+          ]),
+          update,
+        },
+        card: { findFirst: vi.fn(async () => null) },
+        financeAuthorization: { findUnique: vi.fn(async () => null) },
+      } as never,
+      {} as never,
+      {} as never,
+      { call } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    await events.run();
+    expect(call).toHaveBeenCalledWith(route);
+    if (eventType === 'authorization.declined') {
+      expect(update).toHaveBeenCalledWith({
+        where: { id: 'inbox' },
+        data: { status: 'PROCESSED' },
+      });
+    }
   });
 });

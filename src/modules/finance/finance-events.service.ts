@@ -16,6 +16,18 @@ import { FinanceWorker } from './finance-worker.service.js';
 import { SudoClient, object, string, ProviderError } from './providers.js';
 import { amountOf, cardKey, holdKey, systemKey, walletKey } from './finance.types.js';
 
+/** Sudo's signed transaction amount is the booked total, including fees and VAT. */
+export function sudoTransactionAmount(data: Record<string, unknown>, eventType: string) {
+  const refund = eventType === 'transaction.refund';
+  if (data.type !== (refund ? 'refund' : 'capture')) throw new ProviderError(true, 400);
+  const value = String(data.amount);
+  if (!/^-?\d{1,12}(\.\d{1,2})?$/.test(value)) throw new ProviderError(true, 400);
+  const signed = new Prisma.Decimal(value);
+  if (refund ? signed.lt(0) : signed.gt(0)) throw new ProviderError(true, 400);
+  // fee/vat describe components of this total; adding them again overcharges the card.
+  return amountOf(signed.abs().toString(), true);
+}
+
 @Injectable()
 export class FinanceEvents {
   constructor(
@@ -118,8 +130,13 @@ export class FinanceEvents {
   }
   private async sudoEvent(inboxId: string, type: string, id: string) {
     if (type === 'authorization.declined') {
-      const data = object(await this.sudo.call(`/authorizations/${encodeURIComponent(id)}`));
-      if (data._id !== id || data.status !== 'declined') throw new ProviderError(false, 409);
+      const data = object(await this.sudo.call(`/cards/authorizations/${encodeURIComponent(id)}`));
+      if (
+        data._id !== id ||
+        data.approved !== false ||
+        !['declined', 'closed'].includes(String(data.status))
+      )
+        throw new ProviderError(false, 409);
       const auth = await this.prisma.financeAuthorization.findUnique({ where: { id } });
       if (!auth) {
         await this.prisma.financeInbox.update({
@@ -261,7 +278,7 @@ export class FinanceEvents {
     }
     if (!['transaction.created', 'transaction.refund'].includes(type))
       throw new ProviderError(true, 400);
-    const data = object(await this.sudo.call(`/transactions/${encodeURIComponent(id)}`));
+    const data = object(await this.sudo.call(`/cards/transactions/${encodeURIComponent(id)}`));
     if (data._id !== id) throw new ProviderError(true, 400);
     const cardId = typeof data.card === 'string' ? data.card : string(object(data.card)._id);
     const card = await this.prisma.card.findFirst({
@@ -277,14 +294,7 @@ export class FinanceEvents {
           ? string(object(data.authorization)._id)
           : null;
     if (!authId) throw new ProviderError(true, 409); // Unmatched fees/captures need explicit reconciliation, never a guessed user debit.
-    const amount = amountOf(
-      new Prisma.Decimal(String(data.amount))
-        .abs()
-        .add(amountOf(String(data.fee ?? 0), true))
-        .add(amountOf(String(data.vat ?? 0), true))
-        .toString(),
-      true,
-    );
+    const amount = sudoTransactionAmount(data, type);
     await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM profiles WHERE id=${card.userId}::uuid FOR UPDATE`;
       const inbox = await tx.financeInbox.findUniqueOrThrow({ where: { id: inboxId } });

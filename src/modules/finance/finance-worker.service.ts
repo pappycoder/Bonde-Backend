@@ -3,7 +3,11 @@ import { FinanceRetirement } from './finance-retirement.service.js';
 import { FinancePolicy } from './finance-policy.service.js';
 import { projectAllocationReturn } from './finance-projections.js';
 import { Injectable } from '@nestjs/common';
-import { FlutterwaveClient, fromFlutterwaveAmount } from './flutterwave.client.js';
+import {
+  FlutterwaveClient,
+  fromFlutterwaveAmount,
+  flutterwaveTransferReference,
+} from './flutterwave.client.js';
 import { ConfigService } from '@nestjs/config';
 import { Prisma, type FinanceOperation } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
@@ -66,7 +70,7 @@ export class FinanceWorker {
       else if (op.kind === 'WITHDRAW') await this.withdraw(op);
       else if (['PAUSE', 'RESUME', 'CANCEL'].includes(op.kind)) await this.lifecycle(op);
     } catch (error) {
-      if (error instanceof ProviderError && error.definitive) await this.fail(op);
+      if (error instanceof ProviderError && error.definitive) await this.fail(op, error);
       else
         await this.prisma.financeOperation.updateMany({
           where: { id, status: { in: ['PROCESSING', 'PENDING'] } },
@@ -83,7 +87,7 @@ export class FinanceWorker {
   ): Posting {
     return { key, currency: op.currency, amount, kind, ...(user ? { userId: op.userId } : {}) };
   }
-  async fail(op: FinanceOperation) {
+  async fail(op: FinanceOperation, error?: ProviderError) {
     await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM profiles WHERE id=${op.userId}::uuid FOR UPDATE`;
       const current = await tx.financeOperation.findUniqueOrThrow({ where: { id: op.id } });
@@ -97,7 +101,21 @@ export class FinanceWorker {
         await tx.card.update({ where: { id: op.cardId }, data: { status: 'CANCELLED' } });
       await tx.financeOperation.update({
         where: { id: op.id },
-        data: { status: 'FAILED', leaseUntil: null },
+        data: {
+          status: 'FAILED',
+          leaseUntil: null,
+          ...(error
+            ? {
+                request: {
+                  ...object(current.request),
+                  providerFailure: {
+                    status: error.status,
+                    code: error.code ?? 'PROVIDER_REJECTED',
+                  },
+                } as Prisma.InputJsonObject,
+              }
+            : {}),
+        },
       });
       await tx.transaction.updateMany({ where: { id: op.id }, data: { status: 'FAIL' } });
       if (op.kind === 'WITHDRAW') await this.withdrawalNotice(tx, op, 'Withdrawal failed');
@@ -144,7 +162,12 @@ export class FinanceWorker {
         fundingSourceId: programme.fundingSourceId,
         debitAccountId: programme.settlementId,
         metadata: { bondeOperationId: op.id },
-        spendingControls: { channels: { atm: false, pos: false, web: true, mobile: true } },
+        spendingControls: {
+          allowedCategories: [],
+          blockedCategories: [],
+          spendingLimits: [],
+          channels: { atm: false, pos: false, web: true, mobile: true },
+        },
       }),
     );
     // Persist the provider identifier before finalizing balances: reconciliation can safely finish later.
@@ -230,6 +253,17 @@ export class FinanceWorker {
       resolved.account_number !== command.accountNumber
     )
       throw new ProviderError(true, 400);
+    const reference = flutterwaveTransferReference(op.id, this.flutterwave.domain);
+    // Snapshot before POST so a lost response reconciles this exact provider reference.
+    await this.prisma.financeOperation.update({
+      where: { id: op.id },
+      data: {
+        request: {
+          ...object(op.request),
+          flutterwaveTransferReference: reference,
+        } as Prisma.InputJsonObject,
+      },
+    });
     const transfer = object(
       await this.flutterwave.call('/transfers', 'POST', {
         debit_currency: 'NGN',
@@ -238,7 +272,7 @@ export class FinanceWorker {
         account_bank: command.bankCode,
         account_number: command.accountNumber,
         beneficiary_name: command.accountName,
-        reference: op.id,
+        reference,
         narration: 'Bonde wallet withdrawal',
       }),
     );
@@ -263,13 +297,17 @@ export class FinanceWorker {
       !this.flutterwave
     )
       return;
-    const rows = await this.flutterwave.call(`/transfers?reference=${encodeURIComponent(op.id)}`);
+    const reference = object(op.request).flutterwaveTransferReference ?? op.id;
+    if (typeof reference !== 'string') throw new ProviderError(false, 409);
+    const rows = await this.flutterwave.call(
+      `/transfers?reference=${encodeURIComponent(reference)}`,
+    );
     if (!Array.isArray(rows) || rows.length !== 1) throw new ProviderError(false, 409);
     const d = object(rows[0]);
     const command = op.request as unknown as FinanceCommandDto;
 
     if (
-      d.reference !== op.id ||
+      d.reference !== reference ||
       d.currency !== 'NGN' ||
       d.debit_currency !== 'NGN' ||
       !fromFlutterwaveAmount(d.amount).equals(op.amount) ||

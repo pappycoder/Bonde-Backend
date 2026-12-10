@@ -42,11 +42,13 @@
     "env:plan": "node scripts/env-vercel.mjs plan",
     "env:validate": "node scripts/env-vercel.mjs validate",
     "env:export": "node scripts/env-vercel.mjs export",
-    "test:env": "node --test scripts/env-vercel.test.mjs scripts/db-migration.test.mjs scripts/seed-queues.test.mjs",
+    "test:env": "node --test scripts/env-vercel.test.mjs scripts/db-migration.test.mjs scripts/seed-queues.test.mjs scripts/sandbox-onboard.test.mjs",
     "env:github": "node scripts/env-vercel.mjs github",
     "db:migration:create": "node scripts/db-migration.mjs create",
     "db:migration:check": "node scripts/db-migration.mjs check",
-    "db:migrate:deploy": "node scripts/db-migration.mjs deploy"
+    "db:migrate:deploy": "node scripts/db-migration.mjs deploy",
+    "sandbox:onboard": "pnpm build && node scripts/sandbox-onboard.mjs",
+    "sandbox:deposit": "pnpm build && node scripts/sandbox-deposit.mjs"
   },
   "dependencies": {
     "@nestjs/common": "^11.2.6",

@@ -11,7 +11,10 @@ import { SkipThrottle } from '@nestjs/throttler';
 import { ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { Public } from '../auth/decorators/public.decorator.js';
-import { FlutterwaveClient } from '../finance/flutterwave.client.js';
+import {
+  FlutterwaveClient,
+  flutterwaveTransferOperationId,
+} from '../finance/flutterwave.client.js';
 import { FinanceEvents } from '../finance/finance-events.service.js';
 import { object, string } from '../finance/providers.js';
 import { BillingService } from './billing.service.js';
@@ -46,8 +49,8 @@ export class FlutterwaveWebhookController {
       else await this.events.receive('flutterwave', type, String(data.id), {}, true);
     } else if (type === 'transfer.completed') {
       const reference = string(data.reference);
-      if (/^[a-f0-9-]{36}$/.test(reference))
-        await this.events.receive('flutterwave', type, reference, {}, true);
+      const operationId = flutterwaveTransferOperationId(reference, this.client.domain);
+      if (operationId) await this.events.receive('flutterwave', type, operationId, {}, true);
     }
     return { received: true };
   }

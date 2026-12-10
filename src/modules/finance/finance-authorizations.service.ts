@@ -1,7 +1,8 @@
+import { QueueJobs } from '../../common/jobs/queue-jobs.service.js';
 import { FinancePolicy } from './finance-policy.service.js';
 import { FinanceMerchants } from './finance-merchants.service.js';
 import { FinanceRetirement } from './finance-retirement.service.js';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { LedgerService } from './ledger.service.js';
@@ -12,6 +13,7 @@ import { FinanceCapabilities } from './finance-capabilities.service.js';
 
 @Injectable()
 export class FinanceAuthorizations {
+  private readonly logger = new Logger(FinanceAuthorizations.name);
   constructor(
     private readonly prisma: PrismaService,
     private readonly ledger: LedgerService,
@@ -19,6 +21,7 @@ export class FinanceAuthorizations {
     private readonly policy: FinancePolicy,
     private readonly merchants: FinanceMerchants,
     private readonly retirement: FinanceRetirement,
+    @Optional() private readonly jobs?: QueueJobs,
   ) {}
   async authorize(raw: Record<string, unknown>) {
     try {
@@ -38,6 +41,8 @@ export class FinanceAuthorizations {
       const merchantId = string(merchant.merchantId),
         mcc = string(merchant.category),
         merchantName = string(merchant.name);
+      // Publish recovery before approving: a capture callback may never arrive.
+      await this.jobs?.kick('finance');
       const responseCode = await this.prisma.$transaction(
         async (tx) => {
           const owner = await tx.card.findFirst({
@@ -214,10 +219,20 @@ export class FinanceAuthorizations {
           await record('00', amount.isZero() ? 'VERIFIED' : 'HELD');
           return '00';
         },
-        { maxWait: 400, timeout: 2500 },
+        { maxWait: 800, timeout: 2500 },
       );
       return { statusCode: responseCode === '00' ? 200 : 400, data: { responseCode } };
-    } catch {
+    } catch (error) {
+      // Provider payloads and database errors can contain private identities or credentials.
+      const code =
+        error &&
+        typeof error === 'object' &&
+        'code' in error &&
+        typeof error.code === 'string' &&
+        /^P\d{4}$/.test(error.code)
+          ? error.code
+          : 'AUTHORIZATION_ERROR';
+      this.logger.warn({ code }, 'Card authorization failed closed');
       return { statusCode: 400, data: { responseCode: '05' } };
     }
   }

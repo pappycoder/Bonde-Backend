@@ -48,13 +48,16 @@ export class FlutterwaveCheckout {
       url = new URL(authorizationUrl);
     if (
       url.protocol !== 'https:' ||
-      url.hostname !== 'checkout.flutterwave.com' ||
+      !(
+        url.hostname === 'checkout.flutterwave.com' ||
+        (this.client.domain === 'test' && url.hostname === 'checkout-v2.dev-flutterwave.com')
+      ) ||
       url.username ||
       url.password ||
       url.port
     )
       throw new ServiceUnavailableException('Invalid checkout destination');
-    return { provider: 'flutterwave', authorizationUrl };
+    return { provider: 'flutterwave', environment: this.client.domain, authorizationUrl };
   }
   async verify(reference: string): Promise<VerifiedPayment> {
     const d = object(

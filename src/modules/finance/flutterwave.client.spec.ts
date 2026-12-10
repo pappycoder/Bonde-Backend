@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createHmac } from 'node:crypto';
-import { FlutterwaveClient, fromFlutterwaveAmount } from './flutterwave.client.js';
+import {
+  FlutterwaveClient,
+  fromFlutterwaveAmount,
+  flutterwaveTransferReference,
+  flutterwaveTransferOperationId,
+  flutterwaveFailureCode,
+} from './flutterwave.client.js';
 const secret = 'a-webhook-secret-hash';
 const client = () =>
   new FlutterwaveClient({
@@ -12,6 +18,41 @@ const client = () =>
   } as never);
 afterEach(() => vi.unstubAllGlobals());
 describe('Flutterwave v3 contract', () => {
+  it.each([
+    ['Insufficient funds in wallet', 'INSUFFICIENT_PROVIDER_BALANCE'],
+    ['Transfers are not enabled', 'TRANSFERS_NOT_ENABLED'],
+    ['Access denied for merchant', 'PROVIDER_PERMISSION_REQUIRED'],
+    ['secret-or-personal-provider-response', 'PROVIDER_REJECTED'],
+    [null, 'PROVIDER_REJECTED'],
+  ])('retains only a safe failure category for %s', (message, code) => {
+    expect(flutterwaveFailureCode(message)).toBe(code);
+  });
+  it('classifies a definitive rejection without including the provider body in the error', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ message: 'Insufficient funds; private account details' }), {
+            status: 400,
+          }),
+      ),
+    );
+    await expect(client().call('/transfers', 'POST', {})).rejects.toMatchObject({
+      definitive: true,
+      status: 400,
+      code: 'INSUFFICIENT_PROVIDER_BALANCE',
+      message: 'Provider rejected the request',
+    });
+  });
+  it('uses the documented terminal-success reference only in sandbox', () => {
+    const id = '11111111-1111-4111-8111-111111111111';
+    expect(flutterwaveTransferReference(id, 'test')).toBe(`${id}_PMCKDU_1`);
+    expect(flutterwaveTransferReference(id, 'live')).toBe(id);
+    expect(flutterwaveTransferOperationId(`${id}_PMCKDU_1`, 'test')).toBe(id);
+    expect(flutterwaveTransferOperationId(`${id}_PMCKDU_1`, 'live')).toBeNull();
+    expect(flutterwaveTransferOperationId(id, 'test')).toBe(id);
+    expect(flutterwaveTransferOperationId('malformed_PMCKDU_1', 'test')).toBeNull();
+  });
   it('uses major currency units and rejects rounding', () => {
     expect(fromFlutterwaveAmount('100.25').toFixed(2)).toBe('100.25');
     for (const value of [-1, null, '0.001', Infinity, 'NaN'])

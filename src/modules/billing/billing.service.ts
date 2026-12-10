@@ -222,7 +222,11 @@ export class BillingService {
       if (prepared.order.checkoutUrl)
         return {
           ...this.view(prepared.order),
-          checkout: { provider: 'flutterwave', authorizationUrl: prepared.order.checkoutUrl },
+          checkout: {
+            provider: 'flutterwave',
+            environment: this.config.get('finance').environment === 'sandbox' ? 'test' : 'live',
+            authorizationUrl: prepared.order.checkoutUrl,
+          },
         };
       throw new ConflictException(
         'Checkout is awaiting confirmation. Check its status before starting another payment.',

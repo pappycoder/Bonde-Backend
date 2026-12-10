@@ -11,6 +11,27 @@ import { Prisma } from '@prisma/client';
 import type { AppConfig } from '../../config/configuration.js';
 import { object, ProviderError } from './providers.js';
 
+/** Keep provider diagnostics to a fixed vocabulary; never persist response messages. */
+export function flutterwaveFailureCode(message: unknown) {
+  if (typeof message !== 'string') return 'PROVIDER_REJECTED';
+  if (/insufficient.*(balance|funds)|(balance|funds).*insufficient/i.test(message))
+    return 'INSUFFICIENT_PROVIDER_BALANCE';
+  if (/transfer.*(not enabled|disabled)|enable.*transfer/i.test(message))
+    return 'TRANSFERS_NOT_ENABLED';
+  if (/not.*(authori[sz]ed|permitted)|permission|access denied/i.test(message))
+    return 'PROVIDER_PERMISSION_REQUIRED';
+  return 'PROVIDER_REJECTED';
+}
+
+export function flutterwaveTransferReference(id: string, domain: string) {
+  return domain === 'test' ? `${id}_PMCKDU_1` : id;
+}
+
+export function flutterwaveTransferOperationId(reference: string, domain: string) {
+  const id = domain === 'test' ? reference.replace(/_PMCKDU_1$/, '') : reference;
+  return /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(id) ? id : null;
+}
+
 @Injectable()
 export class FlutterwaveClient {
   constructor(
@@ -74,11 +95,19 @@ export class FlutterwaveClient {
     } catch {
       throw new ProviderError(false, 0);
     }
-    if (!response.ok)
+    if (!response.ok) {
+      let code = 'PROVIDER_REJECTED';
+      try {
+        code = flutterwaveFailureCode(object(await response.json()).message);
+      } catch {
+        // A missing error body does not change whether the rejection was definitive.
+      }
       throw new ProviderError(
         [400, 401, 402, 403, 404, 422].includes(response.status),
         response.status,
+        code,
       );
+    }
     let data: Record<string, unknown>;
     try {
       data = object(await response.json());
