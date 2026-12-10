@@ -80,10 +80,10 @@ export class FinanceIdentityDto {
   @IsString() @MaxLength(100) state!: string;
   @IsString() @MaxLength(20) postalCode!: string;
 }
-export class PaystackBankSetupDto extends FinanceIdentityDto {
+export class FlutterwaveBankSetupDto extends FinanceIdentityDto {
   @IsIn(['BVN']) declare identityType: 'BVN';
-  @Matches(/^\d{10}$/) accountNumber!: string;
-  @Matches(/^\d{3,10}$/) bankCode!: string;
+  @IsOptional() @Matches(/^\d{10}$/) accountNumber?: string;
+  @IsOptional() @Matches(/^\d{3,10}$/) bankCode?: string;
   @Transform(({ obj, key }) => (obj as Record<string, unknown>)[key])
   @IsIn([true])
   consent!: boolean;

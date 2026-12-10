@@ -9,7 +9,7 @@ import { createHmac } from 'node:crypto';
 import type { AppConfig } from '../../config/configuration.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { FinanceCapabilities } from './finance-capabilities.service.js';
-import { PaystackBanking } from './paystack-banking.service.js';
+import { FlutterwaveBanking } from './flutterwave-banking.service.js';
 import { SudoClient, object, string, ProviderError } from './providers.js';
 import type { FinanceIdentityDto } from './finance.dto.js';
 
@@ -17,7 +17,7 @@ import type { FinanceIdentityDto } from './finance.dto.js';
 export class FinanceIdentityService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly paystack: PaystackBanking,
+    private readonly flutterwave: FlutterwaveBanking,
     private readonly sudo: SudoClient,
     private readonly capabilities: FinanceCapabilities,
     private readonly config: ConfigService<AppConfig, true>,
@@ -45,16 +45,16 @@ export class FinanceIdentityService {
     });
     if (customer.sudoId) return { completed: true };
     const kyc = await this.prisma.kycVerification.findUnique({ where: { userId } });
-    const paystackVerified =
-      customer.bankingProvider === 'paystack' &&
-      !!this.paystack &&
-      kyc?.provider === 'paystack' &&
+    const flutterwaveVerified =
+      customer.bankingProvider === 'flutterwave' &&
+      !!this.flutterwave &&
+      kyc?.provider === 'flutterwave' &&
       kyc.status === 'VERIFIED' &&
       dto.identityType === 'BVN' &&
       kyc.bvnHash === this.digest('BVN', dto.identityNumber) &&
       object(kyc.providerRef).bankIdentityId === customer.identityRef &&
-      customer.identityHash === this.paystack.proof(dto, profile);
-    if (!customer.bankAccountId || customer.bankStatus !== 'READY' || !paystackVerified)
+      customer.identityHash === this.flutterwave.proof(dto, profile);
+    if (!customer.bankAccountId || customer.bankStatus !== 'READY' || !flutterwaveVerified)
       throw new BadRequestException(
         'Complete bank identity verification with these same legal details before card setup',
       );

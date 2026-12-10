@@ -122,13 +122,13 @@ export default (): AppConfig => ({
     serviceFee: '0.00',
   },
   finance: {
-    bankingProvider: 'paystack',
-    paystackSecretKey: process.env.PAYSTACK_SECRET_KEY ?? '',
-    paystackWebhookSigningSecret: process.env.PAYSTACK_WEBHOOK_SIGNING_SECRET ?? '',
-    paystackPreferredBank: process.env.PAYSTACK_DVA_PREFERRED_BANK ?? 'test-bank',
-    paystackApproved: process.env.PAYSTACK_WALLET_CARD_FUNDING_APPROVED === 'true',
-    paystackDepositFeeBearer:
-      process.env.PAYSTACK_WALLET_DEPOSIT_FEE_BEARER === 'customer' ? 'customer' : 'business',
+    bankingProvider: 'flutterwave',
+    flutterwaveSecretKey: process.env.FLUTTERWAVE_SECRET_KEY ?? '',
+    flutterwaveWebhookSigningSecret: process.env.FLUTTERWAVE_WEBHOOK_SIGNING_SECRET ?? '',
+    flutterwavePreferredBank: process.env.FLUTTERWAVE_DVA_PREFERRED_BANK ?? '090567',
+    flutterwaveApproved: process.env.FLUTTERWAVE_WALLET_CARD_FUNDING_APPROVED === 'true',
+    flutterwaveDepositFeeBearer:
+      process.env.FLUTTERWAVE_WALLET_DEPOSIT_FEE_BEARER === 'customer' ? 'customer' : 'business',
     environment: process.env.BONDE_PAYMENTS_ENVIRONMENT === 'production' ? 'production' : 'sandbox',
     enabled: process.env.BONDE_PAYMENTS_ENABLED === 'true',
     ngnEnabled: true,

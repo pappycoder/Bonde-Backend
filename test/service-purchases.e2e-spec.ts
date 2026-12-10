@@ -186,7 +186,7 @@ describe('Authorized service purchases (e2e)', () => {
     expect((await service.order(SEED_USER_ID, order.id)).status).toBe('FAILED');
     expect(await available()).toBe('10000.00');
   });
-  it('preserves old provider receipts and refuses to execute old quotes with Paystack', async () => {
+  it('preserves old provider receipts and refuses to execute old quotes with Flutterwave', async () => {
     const { order, quote: q } = await buy();
     await ctx.prisma.serviceOrder.update({
       where: { id: order.id },

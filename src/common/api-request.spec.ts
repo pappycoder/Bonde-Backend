@@ -9,7 +9,7 @@ describe('serverless rewrite normalization', () => {
   it('rejects retired callbacks while preserving the two active providers', () => {
     expect(isRetiredProviderCallback('/api/finance/webhooks/retired-provider')).toBe(true);
     expect(isRetiredProviderCallback('/api/billing/webhooks/retired-provider')).toBe(true);
-    expect(isRetiredProviderCallback('/api/finance/webhooks/paystack?delivery=1')).toBe(false);
+    expect(isRetiredProviderCallback('/api/finance/webhooks/flutterwave?delivery=1')).toBe(false);
     expect(isRetiredProviderCallback('/api/finance/webhooks/sudo')).toBe(false);
     expect(isRetiredProviderCallback('/api/finance/operations')).toBe(false);
   });

@@ -44,9 +44,9 @@ export class ProfilesService {
     const { kyc, financeCustomer, ...rest } = profile;
     const ref = kyc?.providerRef as { bankIdentityId?: unknown } | null;
     const verified =
-      financeCustomer?.bankingProvider === 'paystack' &&
+      financeCustomer?.bankingProvider === 'flutterwave' &&
       financeCustomer.bankStatus === 'READY' &&
-      kyc?.provider === 'paystack' &&
+      kyc?.provider === 'flutterwave' &&
       kyc.status === 'VERIFIED' &&
       ref?.bankIdentityId === financeCustomer.identityRef;
     return {

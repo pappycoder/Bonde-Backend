@@ -1,5 +1,5 @@
-import { PaystackClient } from './paystack.client.js';
-import { PaystackBanking } from './paystack-banking.service.js';
+import { FlutterwaveClient } from './flutterwave.client.js';
+import { FlutterwaveBanking } from './flutterwave-banking.service.js';
 import { FinanceMerchants } from './finance-merchants.service.js';
 import { FinanceReconciliation } from './finance-reconciliation.service.js';
 import { AuditLogService } from '../audit/audit-log.service.js';
@@ -48,7 +48,7 @@ import { FinanceAuthorizations } from './finance-authorizations.service.js';
 import { SudoClient, object, string } from './providers.js';
 import { secretMatches } from './finance.types.js';
 import {
-  PaystackBankSetupDto,
+  FlutterwaveBankSetupDto,
   FinanceCommandDto,
   FinanceExecuteDto,
   FinanceIdentityDto,
@@ -108,11 +108,11 @@ export class FinanceController {
     private readonly prisma: PrismaService,
     private readonly worker: FinanceWorker,
     private readonly events: FinanceEvents,
-    private readonly paystack: PaystackClient,
+    private readonly flutterwave: FlutterwaveClient,
     private readonly sudo: SudoClient,
     private readonly merchants: FinanceMerchants,
     private readonly reconciliation: FinanceReconciliation,
-    @Optional() private readonly paystackBanking?: PaystackBanking,
+    @Optional() private readonly flutterwaveBanking?: FlutterwaveBanking,
   ) {}
   @Get('capabilities')
   @ApiOperation({ summary: 'Live programme availability and confirmed fees' })
@@ -133,12 +133,12 @@ export class FinanceController {
     this.capabilities.assertEnabled();
     return this.reconciliation.customer(p.userId);
   }
-  @Post('identity/bank/paystack')
+  @Post('identity/bank/flutterwave')
   @StrictThrottle()
   @Header('Cache-Control', 'no-store')
-  setupPaystack(@CurrentUser() p: AuthPrincipal, @Body() dto: PaystackBankSetupDto) {
-    if (!this.paystackBanking) throw new ServiceUnavailableException();
-    return this.paystackBanking.start(p.userId, dto);
+  setupFlutterwave(@CurrentUser() p: AuthPrincipal, @Body() dto: FlutterwaveBankSetupDto) {
+    if (!this.flutterwaveBanking) throw new ServiceUnavailableException();
+    return this.flutterwaveBanking.start(p.userId, dto);
   }
   @Post('identity/cardholder')
   @StrictThrottle()
@@ -281,15 +281,22 @@ export class FinanceController {
       take: 100,
     });
   }
+  @Get('withdrawal-fee')
+  async withdrawalFee(@Query('amount') amount: string) {
+    this.capabilities.assertBanking();
+    if (!/^\d{1,12}(\.\d{1,2})?$/.test(amount ?? ''))
+      throw new ServiceUnavailableException('Valid amount required');
+    return { fee: await this.flutterwave.withdrawalFee(amount) };
+  }
   @Get('banks') banks() {
     this.capabilities.assertBanking();
-    return this.paystack.banks();
+    return this.flutterwave.banks();
   }
   @Post('resolve-account')
   @StrictThrottle()
   async resolve(@Body() dto: FinanceBankRecipientDto) {
     this.capabilities.assertBanking();
-    const data = object(await this.paystack.resolve(dto.bankCode, dto.accountNumber));
+    const data = object(await this.flutterwave.resolve(dto.bankCode, dto.accountNumber));
     return { accountName: string(data.account_name), accountNumber: string(data.account_number) };
   }
   @Post('cards/:id/display-session')

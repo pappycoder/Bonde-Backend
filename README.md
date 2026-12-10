@@ -287,6 +287,6 @@ See [the mobile flow audit](../Bonde-Mobile/docs/flow-wiring-audit.md) for
 scope, regression coverage and the distinction between automated tests and live
 provider/device verification. AI and payment integration changes are excluded.
 
-### Paystack banking + Sudo issuing
+### Flutterwave banking + Sudo issuing
 
-See [Paystack + Sudo setup and operations](docs/paystack-sudo.md) for the new provider selection, dedicated deposit accounts, BVN/linked-bank verification, withdrawals, bank-transfer billing, fee policy, secure callbacks, migration and production activation gates. Historical retired-provider records remain read-only and must be reconciled before cutover.
+See [Flutterwave + Sudo setup and operations](docs/flutterwave-sudo.md) for the new provider selection, dedicated deposit accounts, BVN/linked-bank verification, withdrawals, bank-transfer billing, fee policy, secure callbacks, migration and production activation gates. Historical retired-provider records remain read-only and must be reconciled before cutover.

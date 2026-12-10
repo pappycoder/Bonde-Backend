@@ -1,4 +1,4 @@
-import { PaystackClient } from './paystack.client.js';
+import { FlutterwaveClient } from './flutterwave.client.js';
 import { cardProgrammes, defaultCardBrand } from './card-programmes.js';
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -8,8 +8,8 @@ import type { Currency } from './finance.types.js';
 @Injectable()
 export class FinanceCapabilities {
   constructor(private readonly config: ConfigService<AppConfig, true>) {}
-  private paystack() {
-    return new PaystackClient(this.config).enabled();
+  private flutterwave() {
+    return new FlutterwaveClient(this.config).enabled();
   }
   get enabled() {
     return this.config.get('finance').enabled;
@@ -25,13 +25,12 @@ export class FinanceCapabilities {
   /** Bank lookups do not require a configured card issuer or card programme. */
   assertBanking() {
     this.assertEnabled();
-    const c = this.config.get('finance');
-    if (!this.paystack())
-      throw new ServiceUnavailableException('Paystack banking is not configured or approved');
+    if (!this.flutterwave())
+      throw new ServiceUnavailableException('Flutterwave banking is not configured or approved');
   }
   view() {
     const c = this.config.get('finance');
-    const bankConfigured = this.paystack();
+    const bankConfigured = this.flutterwave();
     const environmentValid =
       c.sudoBaseUrl ===
       (c.environment === 'production'
@@ -54,13 +53,14 @@ export class FinanceCapabilities {
     const ngn = configured && c.ngnEnabled && programmes.length > 0;
     // USD stays gated: a rate endpoint is not an executable, guaranteed two-way FX contract.
     return {
-      bankingProvider: 'paystack',
+      bankingProvider: 'flutterwave',
       bankSetup: 'BVN_BANK_ACCOUNT',
-      depositFeeBearer: c.paystackDepositFeeBearer ?? 'business',
-      withdrawalFeeMode: 'PAYSTACK_BANDS',
+      depositFeeBearer: c.flutterwaveDepositFeeBearer ?? 'business',
+      withdrawalFeeMode: 'FLUTTERWAVE_QUOTE',
       cardControlsVersion: 2,
       normalClosureSupported: false,
       enabled: c.enabled,
+      bankingConfigured: c.enabled && bankConfigured,
       environment: c.environment,
       configured,
       allocationMode: 'SEPARATE',

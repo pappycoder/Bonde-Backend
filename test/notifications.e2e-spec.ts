@@ -3,7 +3,7 @@ import { NotificationStatus, NotificationType } from '@prisma/client';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ConfigService } from '@nestjs/config';
 import { FinanceEvents } from '../src/modules/finance/finance-events.service.js';
-import { PaystackClient } from '../src/modules/finance/paystack.client.js';
+import { FlutterwaveClient } from '../src/modules/finance/flutterwave.client.js';
 import {
   bootFinanceE2EApp,
   seedFinanceFunds,
@@ -13,6 +13,7 @@ import {
 const restoreEnvironment = financeTestEnvironment(5);
 afterAll(restoreEnvironment);
 import {
+  SEED_USER_EMAIL,
   SEED_OTHER_ID,
   SEED_USER_ID,
   SEED_CARD_ID,
@@ -27,29 +28,27 @@ describe('Notifications (self-service e2e)', () => {
     ctx = await bootFinanceE2EApp({
       overrides: [
         {
-          token: PaystackClient,
+          token: FlutterwaveClient,
           useValue: {
             domain: 'test',
             call: async () => ({
               id: 123,
-              reference: 'verified-deposit',
-              domain: 'test',
-              status: 'success',
+              tx_ref: `bonde-wallet-${SEED_USER_ID}`,
+              flw_ref: 'FLW-notification-deposit-123',
+              status: 'successful',
               currency: 'NGN',
-              amount: 10000,
-              fees: 0,
-              customer: { customer_code: 'CUS_notifications' },
-              authorization: {
-                channel: 'dedicated_nuban',
-                receiver_bank_account_number: '8061234567',
-              },
+              amount: 100,
+              app_fee: 0,
+              merchant_fee: 0,
+              payment_type: 'bank_transfer',
+              customer: { email: SEED_USER_EMAIL },
             }),
           },
         },
       ],
     });
     const config = ctx.app.get(ConfigService);
-    config.set('finance', { ...config.get('finance'), paystackDepositFeeBearer: 'business' });
+    config.set('finance', { ...config.get('finance'), flutterwaveDepositFeeBearer: 'business' });
     await truncateAll(ctx.prisma);
     await seedBaseFixtures(ctx.prisma);
     await seedFinanceFunds(ctx);
@@ -142,16 +141,16 @@ describe('Notifications (self-service e2e)', () => {
     await ctx.prisma.financeCustomer.create({
       data: {
         userId: SEED_USER_ID,
-        bankAccountId: 'paystack:test-bank-account',
-        paystackCustomerCode: 'CUS_notifications',
-        bankingProvider: 'paystack',
+        bankAccountId: 'flutterwave:test-bank-account',
+        flutterwaveCustomerCode: 'CUS_notifications',
+        bankingProvider: 'flutterwave',
         bankAccountNumber: '8061234567',
         bankStatus: 'READY',
       },
     });
     const events = ctx.app.get(FinanceEvents);
     for (const deliveryId of ['first', 'duplicate']) {
-      await events.receive('paystack', 'charge.success', 'verified-deposit', {
+      await events.receive('flutterwave', 'charge.completed', '123', {
         sessionId: 'verified-session',
         deliveryId,
       });
@@ -160,7 +159,7 @@ describe('Notifications (self-service e2e)', () => {
     const res = await ctx.http.get('/notifications').expect(200);
     const deposits = res.body.items.filter(
       (row: { metadata: { reference?: string } }) =>
-        row.metadata?.reference === 'paystack:deposit:123',
+        row.metadata?.reference === 'flutterwave:deposit:123',
     );
     expect(deposits).toHaveLength(1);
     expect(deposits[0]).toMatchObject({

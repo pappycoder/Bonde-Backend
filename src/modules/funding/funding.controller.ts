@@ -146,13 +146,13 @@ export class FundingController {
     if (
       !account?.bankAccountNumber ||
       account.bankStatus !== 'READY' ||
-      account.bankingProvider !== 'paystack'
+      account.bankingProvider !== 'flutterwave'
     )
       throw new BadRequestException('Complete banking verification to receive deposits');
     return {
       accountNumber: account.bankAccountNumber,
       accountName: account.bankAccountName,
-      bankName: account.bankName ?? 'Paystack',
+      bankName: account.bankName ?? 'Flutterwave',
       currency: 'NGN',
       isPermanent: true,
       expiresAt: null,

@@ -25,8 +25,8 @@ import {
   WELCOME_CREDITS,
 } from './billing.catalog.js';
 import { AiCreditsService } from './ai-credits.service.js';
-import { PaystackCheckout } from './paystack-checkout.service.js';
-import type { VerifiedPayment } from './paystack-checkout.service.js';
+import { FlutterwaveCheckout } from './flutterwave-checkout.service.js';
+import type { VerifiedPayment } from './flutterwave-checkout.service.js';
 import { BillingOrderDto } from './billing.dto.js';
 import { QueueJobs } from '../../common/jobs/queue-jobs.service.js';
 
@@ -39,16 +39,16 @@ export class BillingService {
     private readonly ledger: LedgerService,
     private readonly capabilities: FinanceCapabilities,
     private readonly credits: AiCreditsService,
-    @Optional() private readonly paystack?: PaystackCheckout,
+    @Optional() private readonly flutterwave?: FlutterwaveCheckout,
     @Optional() private readonly jobs?: QueueJobs,
   ) {}
   private selectedCheckout() {
-    return this.paystack;
+    return this.flutterwave;
   }
   private orderCheckout(order: { checkoutProvider?: string }) {
-    if (order.checkoutProvider !== 'paystack')
+    if (order.checkoutProvider !== 'flutterwave')
       throw new ConflictException('Historical payment requires support reconciliation');
-    return this.paystack;
+    return this.flutterwave;
   }
   catalog() {
     const settings = this.config.get('profileHub', { infer: true });
@@ -60,7 +60,7 @@ export class BillingService {
       billingEnabled:
         settings.billingEnabled &&
         (this.capabilities.view().currencies.NGN.enabled || !!this.selectedCheckout()?.enabled()),
-      bankTransferProvider: 'paystack',
+      bankTransferProvider: 'flutterwave',
       methods: {
         wallet: settings.billingEnabled && this.capabilities.view().currencies.NGN.enabled,
         card: false,
@@ -143,7 +143,7 @@ export class BillingService {
           data: {
             status: 'PENDING',
             paymentMethod: dto.paymentMethod,
-            checkoutProvider: 'paystack',
+            checkoutProvider: 'flutterwave',
             cardId: dto.cardId ?? null,
             failureReason: null,
           },
@@ -160,7 +160,7 @@ export class BillingService {
           amount: product.amount,
           credits: product.credits,
           paymentMethod: dto.paymentMethod,
-          checkoutProvider: 'paystack',
+          checkoutProvider: 'flutterwave',
           cardId: dto.cardId,
         },
       });
@@ -177,11 +177,11 @@ export class BillingService {
     if (!saved) throw new NotFoundException('Purchase not found');
     if (saved.status === 'SUCCESS') return this.view(saved);
     this.orderCheckout(saved);
-    return this.startPaystackCheckout(userId, id);
+    return this.startFlutterwaveCheckout(userId, id);
   }
-  private async startPaystackCheckout(userId: string, id: string) {
-    if (!this.paystack?.enabled())
-      throw new ServiceUnavailableException('Paystack checkout is not configured');
+  private async startFlutterwaveCheckout(userId: string, id: string) {
+    if (!this.flutterwave?.enabled())
+      throw new ServiceUnavailableException('Flutterwave checkout is not configured');
     const prepared = await this.prisma.$transaction(async (tx) => {
       await this.credits.lock(tx, userId);
       const order = await tx.billingOrder.findFirst({ where: { id, userId } });
@@ -222,13 +222,13 @@ export class BillingService {
       if (prepared.order.checkoutUrl)
         return {
           ...this.view(prepared.order),
-          checkout: { provider: 'paystack', authorizationUrl: prepared.order.checkoutUrl },
+          checkout: { provider: 'flutterwave', authorizationUrl: prepared.order.checkoutUrl },
         };
       throw new ConflictException(
         'Checkout is awaiting confirmation. Check its status before starting another payment.',
       );
     }
-    const checkout = await this.paystack.checkout(
+    const checkout = await this.flutterwave.checkout(
       { ...prepared.order, amount: prepared.order.amount.toFixed(2) },
       { email: prepared.profile!.email },
     );
@@ -253,7 +253,7 @@ export class BillingService {
     this.assertPayment(order, payment);
     return this.settle(userId, id, undefined, payment);
   }
-  async providerEvent(reference: string, provider = 'paystack') {
+  async providerEvent(reference: string, provider = 'flutterwave') {
     const id = reference.match(
       /^bonde-billing-([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/,
     )?.[1];
@@ -285,7 +285,9 @@ export class BillingService {
   ) {
     if (
       !payment.successful ||
-      !(order.checkoutProvider === 'paystack' && /^paystack:[1-9]\d{0,19}$/.test(payment.id)) ||
+      !(
+        order.checkoutProvider === 'flutterwave' && /^flutterwave:[1-9]\d{0,19}$/.test(payment.id)
+      ) ||
       payment.reference !== `bonde-billing-${order.id}` ||
       payment.currency !== order.currency ||
       !/^\d+(\.\d{1,2})?$/.test(payment.amount) ||
@@ -418,7 +420,7 @@ export class BillingService {
         throw new BadRequestException('Wallet currency does not match this purchase.');
       if (!external) {
         this.capabilities.assertCurrency(currencyOf(order.currency));
-        if (this.config.get('finance').bankingProvider === 'paystack') {
+        if (this.config.get('finance').bankingProvider === 'flutterwave') {
           const account = await tx.account.findUnique({ where: { userId } });
           if (!account?.isActive)
             throw new ConflictException('Your financial account requires review');
@@ -447,7 +449,7 @@ export class BillingService {
       await this.ledger.post(tx, `billing:${order.id}`, 'Bonde billing purchase', [
         {
           key: external
-            ? systemKey('paystack-billing-clearing', order.currency)
+            ? systemKey('flutterwave-billing-clearing', order.currency)
             : walletKey(userId, order.currency),
           currency: order.currency,
           amount: order.amount.negated(),
@@ -528,7 +530,7 @@ export class BillingService {
             billingFrequency: order.productId === PREMIUM_ANNUAL.id ? 'Annual' : 'Monthly',
             creditsPurchased: String(order.credits),
             packagePrice: order.amount.toFixed(2),
-            paymentMethod: external ? 'Paystack bank transfer' : 'BONDE Wallet',
+            paymentMethod: external ? 'Flutterwave bank transfer' : 'BONDE Wallet',
             ...(order.kind === 'PREMIUM'
               ? {
                   nextBillingDate: periodEnd.toISOString(),

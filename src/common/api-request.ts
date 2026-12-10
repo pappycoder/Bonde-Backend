@@ -25,6 +25,6 @@ export function isRetiredProviderCallback(url: string | undefined) {
   return (
     path.startsWith('/api/billing/webhooks/') ||
     (path.startsWith('/api/finance/webhooks/') &&
-      !['/api/finance/webhooks/sudo', '/api/finance/webhooks/paystack'].includes(path))
+      !['/api/finance/webhooks/sudo', '/api/finance/webhooks/flutterwave'].includes(path))
   );
 }

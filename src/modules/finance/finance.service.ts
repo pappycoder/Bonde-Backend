@@ -1,9 +1,10 @@
-import { paystackWithdrawalFee } from './paystack.client.js';
+import { FlutterwaveClient } from './flutterwave.client.js';
 import { selectCardProgramme } from './card-programmes.js';
 import { FinancePolicy } from './finance-policy.service.js';
 import { FinanceRetirement } from './finance-retirement.service.js';
 import { FinanceMerchants } from './finance-merchants.service.js';
 import {
+  Optional,
   BadRequestException,
   ConflictException,
   Injectable,
@@ -33,6 +34,7 @@ export class FinanceService {
     private readonly policy: FinancePolicy,
     private readonly retirement: FinanceRetirement,
     private readonly merchants: FinanceMerchants,
+    @Optional() private readonly flutterwave?: FlutterwaveClient,
   ) {}
 
   async authorizeDisplay(userId: string, cardId: string, passcode: string) {
@@ -84,7 +86,7 @@ export class FinanceService {
         : null,
     };
     const customer = view.customer;
-    if (customer && customer.bankingProvider !== 'paystack' && customer.bankAccountId) {
+    if (customer && customer.bankingProvider !== 'flutterwave' && customer.bankAccountId) {
       return {
         ...view,
         customer: {
@@ -111,7 +113,7 @@ export class FinanceService {
       command.kind === 'ISSUE'
         ? selectCardProgramme(c, command.currency, command.brand).issueFee
         : command.kind === 'WITHDRAW'
-          ? paystackWithdrawalFee(command.amount)
+          ? command.fee
           : '0.00';
     if (!amountOf(command.fee, true).equals(amountOf(fee, true)))
       throw new ConflictException('Fees changed. Review a new quote.');
@@ -186,6 +188,15 @@ export class FinanceService {
   }
   async proof(userId: string, command: FinanceCommandDto, passcode: string) {
     this.validate(command);
+    if (
+      command.kind === 'WITHDRAW' &&
+      !amountOf(command.fee, true).equals(
+        await (this.flutterwave ?? new FlutterwaveClient(this.config)).withdrawalFee(
+          command.amount,
+        ),
+      )
+    )
+      throw new ConflictException('Fees changed. Review a new quote.');
     await this.passcodes.validate(userId, passcode);
     const token = randomBytes(32).toString('base64url');
     const expiresAt = new Date(Date.now() + 120000);
@@ -196,6 +207,15 @@ export class FinanceService {
   }
   async execute(userId: string, command: FinanceCommandDto, proof: string, key: string) {
     this.validate(command);
+    if (
+      command.kind === 'WITHDRAW' &&
+      !amountOf(command.fee, true).equals(
+        await (this.flutterwave ?? new FlutterwaveClient(this.config)).withdrawalFee(
+          command.amount,
+        ),
+      )
+    )
+      throw new ConflictException('Fees changed. Review a new quote.');
     const c = this.config.get('finance');
     if (command.cardId) await this.retirement.ensureDue(userId, command.cardId);
     if (!/^[a-zA-Z0-9_-]{16,100}$/.test(key ?? ''))
@@ -524,8 +544,8 @@ export class FinanceService {
             ...command,
             ...(command.kind === 'WITHDRAW'
               ? {
-                  treasuryAccountNumber: 'paystack:balance',
-                  bankingProvider: 'paystack',
+                  treasuryAccountNumber: 'flutterwave:balance',
+                  bankingProvider: 'flutterwave',
                 }
               : {}),
             ...(command.kind === 'ISSUE'
