@@ -13,6 +13,7 @@ export interface StorageBucketDefinition {
   public: boolean;
   maxBytes: number;
   allowedContentTypes: string[];
+  /** Bounds for signed download URLs; signed uploads have a provider-fixed lifetime. */
   minExpiresIn: number;
   maxExpiresIn: number;
   defaultExpiresIn: number;
@@ -56,6 +57,7 @@ export const STORAGE_BUCKET_NAMES: StorageBucketName[] = Object.keys(
 export interface SignUploadUrlOptions {
   contentType: string;
   size?: number;
+  /** @deprecated Supabase signed upload URLs always last 7200 seconds. */
   expiresIn?: number;
 }
 

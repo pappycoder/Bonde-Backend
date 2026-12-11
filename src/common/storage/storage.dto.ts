@@ -36,7 +36,12 @@ export class SignUploadUrlDto {
   @Min(1)
   size?: number;
 
-  @ApiProperty({ required: false, example: 900, description: 'Seconds (clamped to bucket bounds)' })
+  @ApiProperty({
+    required: false,
+    deprecated: true,
+    example: 7200,
+    description: 'Ignored for uploads: Supabase upload URLs have a fixed 7200-second lifetime.',
+  })
   @IsOptional()
   @IsInt()
   @Min(1)
@@ -100,7 +105,7 @@ export class SignedUploadUrlResponseDto {
   @ApiProperty({ example: { 'content-type': 'image/jpeg' } })
   headers: Record<string, string>;
 
-  @ApiProperty({ example: 900 })
+  @ApiProperty({ example: 7200, description: 'Provider-fixed signed-upload lifetime in seconds' })
   expiresIn: number;
 }
 
