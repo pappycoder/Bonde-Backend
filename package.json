@@ -42,13 +42,15 @@
     "env:plan": "node scripts/env-vercel.mjs plan",
     "env:validate": "node scripts/env-vercel.mjs validate",
     "env:export": "node scripts/env-vercel.mjs export",
-    "test:env": "node --test scripts/env-vercel.test.mjs scripts/db-migration.test.mjs scripts/seed-queues.test.mjs scripts/sandbox-onboard.test.mjs",
+    "test:env": "node --test scripts/env-vercel.test.mjs scripts/db-migration.test.mjs scripts/seed-queues.test.mjs scripts/sandbox-onboard.test.mjs scripts/flutterwave-otp-sandbox.test.mjs",
     "env:github": "node scripts/env-vercel.mjs github",
     "db:migration:create": "node scripts/db-migration.mjs create",
     "db:migration:check": "node scripts/db-migration.mjs check",
     "db:migrate:deploy": "node scripts/db-migration.mjs deploy",
     "sandbox:onboard": "pnpm build && node scripts/sandbox-onboard.mjs",
-    "sandbox:deposit": "pnpm build && node scripts/sandbox-deposit.mjs"
+    "sandbox:deposit": "pnpm build && node scripts/sandbox-deposit.mjs",
+    "test:phone-verification": "node --test scripts/flutterwave-otp-sandbox.test.mjs && vitest run src/modules/otp && vitest run --config ./vitest.config.e2e.ts test/otp.e2e-spec.ts",
+    "test:phone-verification:sandbox": "node scripts/flutterwave-otp-sandbox.mjs"
   },
   "dependencies": {
     "@nestjs/common": "^11.2.6",

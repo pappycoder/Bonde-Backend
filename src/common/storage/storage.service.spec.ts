@@ -77,17 +77,15 @@ describe('StorageService guardrails', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it('clamps expiresIn to the bucket bounds and defaults otherwise', async () => {
+  it('clamps signed download lifetimes to the bucket bounds and defaults otherwise', async () => {
     stubResponse(fetch, { signedUrl: '/signed/upload?token=t' });
 
-    const low = await service.signUploadUrl('bonde-avatars', 'u-1/a.jpg', {
-      contentType: 'image/jpeg',
+    const low = await service.signDownloadUrl('bonde-avatars', 'u-1/a.jpg', {
       expiresIn: 1,
     });
     expect(low.expiresIn).toBe(60);
 
-    const high = await service.signUploadUrl('bonde-avatars', 'u-1/a.jpg', {
-      contentType: 'image/jpeg',
+    const high = await service.signDownloadUrl('bonde-avatars', 'u-1/a.jpg', {
       expiresIn: 999_999,
     });
     expect(high.expiresIn).toBe(3600);
@@ -116,7 +114,11 @@ describe('StorageService signed URLs', () => {
   });
 
   it('builds an absolute upload URL using the service-role auth and PUT', async () => {
-    stubResponse(fetch, { signedUrl: '/object/upload/sign/bonde-avatars/u-1%2Fa.jpg?token=t' });
+    // Actual Storage REST response; storage-js converts `url` to `signedUrl`.
+    stubResponse(fetch, {
+      url: '/object/upload/sign/bonde-avatars/u-1%2Fa.jpg?token=t',
+      token: 't',
+    });
 
     const result = await service.signUploadUrl('bonde-avatars', 'u-1/a.jpg', {
       contentType: 'image/jpeg',
@@ -127,7 +129,7 @@ describe('StorageService signed URLs', () => {
       bucket: 'bonde-avatars',
       path: 'u-1/a.jpg',
       method: 'PUT',
-      expiresIn: 300,
+      expiresIn: 7200,
       headers: { 'content-type': 'image/jpeg' },
     });
     expect(result.uploadUrl).toBe(
@@ -137,7 +139,7 @@ describe('StorageService signed URLs', () => {
     const [url, init] = fetch.mock.calls[0] as [string, RequestInit];
     expect(url).toBe(`${SUPABASE_URL}/storage/v1/object/upload/sign/bonde-avatars/u-1/a.jpg`);
     expect(init.method).toBe('POST');
-    expect(init.body).toBe(JSON.stringify({ expiresIn: 300 }));
+    expect(init.body).toBe(JSON.stringify({}));
     const headers = init.headers as Record<string, string>;
     expect(headers.Authorization).toBe(`Bearer ${SERVICE_ROLE_KEY}`);
     expect(headers.apikey).toBe(SERVICE_ROLE_KEY);

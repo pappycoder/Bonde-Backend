@@ -5,7 +5,7 @@
 # `check` gate summarises them so branch protection can require a single status.
 #
 # e2e runs against service containers (Postgres + Redis) with the credentials
-# from `test/db.ts` (TEST_DB_URL). All cloud providers (Supabase/Resend/Termii)
+# from `test/db.ts` (TEST_DB_URL). All cloud providers (Supabase/Resend/Flutterwave)
 # are mocked or overridden by the e2e harness, so the top-level env only needs
 # inert values that satisfy the Joi boot schema (src/config/env.validation.ts).
 # =============================================================================
@@ -31,7 +31,7 @@ env:
   SUPABASE_SERVICE_ROLE_KEY: service-role-placeholder
   AUTH_TOKEN_SECRET: dummy-auth-token-secret-32-chars
   RESEND_API_KEY: re_dummy
-  TERMII_API_KEY: termii-dummy
+  FLUTTERWAVE_OTP_SENDER: Bonde
   CARD_ENCRYPTION_KEY: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   REDIS_URL: redis://localhost:6379
   # --- Postgres used by e2e (matches test/db.ts TEST_DB_URL) ----------------
@@ -70,7 +70,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test scripts/env-vercel.test.mjs scripts/db-migration.test.mjs scripts/seed-queues.test.mjs
+      - run: node --test scripts/env-vercel.test.mjs scripts/db-migration.test.mjs scripts/seed-queues.test.mjs scripts/sandbox-onboard.test.mjs scripts/flutterwave-otp-sandbox.test.mjs
 
   lint:
     name: Lint

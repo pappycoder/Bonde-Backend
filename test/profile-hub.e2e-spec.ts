@@ -35,6 +35,24 @@ describe('Profile hub and billing (local database)', () => {
       theme: 'light',
       hideBalances: true,
     });
+    await ctx.http.patch('/profile/preferences').send({ language: 'device' }).expect(200);
+    expect((await ctx.http.get('/profile/preferences').expect(200)).body).toMatchObject({
+      language: 'device',
+      theme: 'light',
+      hideBalances: true,
+      approvalAlerts: true,
+    });
+    const concurrent = await Promise.all([
+      ctx.http.patch('/profile/preferences').send({ theme: 'dark' }),
+      ctx.http.patch('/profile/preferences').send({ region: 'GB' }),
+    ]);
+    expect(concurrent.map((result) => result.status)).toEqual([200, 200]);
+    expect((await ctx.http.get('/profile/preferences').expect(200)).body).toMatchObject({
+      language: 'device',
+      theme: 'dark',
+      region: 'GB',
+      hideBalances: true,
+    });
     await ctx.http.patch('/profile/preferences').send({ cardPlan: 'PREMIUM' }).expect(400);
     ctx.setPrincipal({ userId: SEED_OTHER_ID });
     expect((await ctx.http.get('/profile/preferences').expect(200)).body.hideBalances).toBe(false);

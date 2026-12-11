@@ -37,6 +37,6 @@ import type { AppConfig } from '../../config/configuration.js';
     UserProvisioningService,
     AuthService,
   ],
-  exports: [JwksService, SUPABASE_AUTH_BODY, UserProvisioningService],
+  exports: [JwksService, AuthSessionsService, SUPABASE_AUTH_BODY, UserProvisioningService],
 })
 export class AuthModule {}

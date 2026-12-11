@@ -233,6 +233,33 @@ describe('Flutterwave banking and Sudo issuing financial boundaries', () => {
     expect(call).not.toHaveBeenCalled();
     expect(await wallet()).toBe('0.00');
   });
+  it('verifies flat legacy bank-transfer notifications and deduplicates modern retries', async () => {
+    await ready();
+    const payload = JSON.stringify({
+      'event.type': 'BANK_TRANSFER_TRANSACTION',
+      id: 9001,
+      txRef: `bonde-wallet-${SEED_USER_ID}`,
+      amount: 999999,
+      status: 'successful',
+    });
+    await ctx.raw
+      .post('/finance/webhooks/flutterwave')
+      .set('Content-Type', 'application/json')
+      .set(
+        'flutterwave-signature',
+        createHmac('sha256', signingKey).update(payload).digest('base64'),
+      )
+      .send(payload)
+      .expect(200);
+    await webhook('charge.completed', { id: 9001, tx_ref: `bonde-wallet-${SEED_USER_ID}` }).expect(
+      200,
+    );
+    expect(await wallet()).toBe('10000.00');
+    expect(call).toHaveBeenCalledWith('/transactions/9001/verify');
+    expect(
+      await ctx.prisma.financeJournal.count({ where: { reference: 'flutterwave:deposit:9001' } }),
+    ).toBe(1);
+  });
   it('credits concurrent duplicate deposits once with balanced fee accounting', async () => {
     await ready();
     await Promise.all(
@@ -258,6 +285,34 @@ describe('Flutterwave banking and Sudo issuing financial boundaries', () => {
       200,
     );
     expect(await wallet()).toBe('9900.00');
+  });
+  it('credits separate transfers to the same permanent-account reference and deduplicates each provider transaction', async () => {
+    await ready();
+    const first = { ...payment };
+    const second = { ...payment, id: 9002, flw_ref: 'FLW-fixture-9002', amount: 2500, app_fee: 25 };
+    const original = call.getMockImplementation() as (
+      path: string,
+      ...args: unknown[]
+    ) => Promise<unknown>;
+    call.mockImplementation(async (path: string, ...args: unknown[]) => {
+      if (path === '/transactions/9001/verify') return first;
+      if (path === '/transactions/9002/verify') return second;
+      return original(path, ...args);
+    });
+    const tx_ref = `bonde-wallet-${SEED_USER_ID}`;
+    await webhook('charge.completed', { id: 9001, tx_ref }).expect(200);
+    await webhook('charge.completed', { id: 9002, tx_ref }).expect(200);
+    await Promise.all([
+      webhook('charge.completed', { id: 9001, tx_ref }).expect(200),
+      webhook('charge.completed', { id: 9002, tx_ref }).expect(200),
+    ]);
+    expect(await wallet()).toBe('12500.00');
+    for (const id of [9001, 9002]) {
+      const reference = `flutterwave:deposit:${id}`;
+      expect(await ctx.prisma.financeJournal.count({ where: { reference } })).toBe(1);
+      const entries = await ctx.prisma.financeEntry.findMany({ where: { journal: { reference } } });
+      expect(entries.reduce((sum, line) => sum + Number(line.amount), 0)).toBe(0);
+    }
   });
   it.each([
     { currency: 'USD' },

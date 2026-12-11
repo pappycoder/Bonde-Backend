@@ -470,13 +470,16 @@ model TwoFactor {
 /// 4-digit OTP codes for password recovery. Stored SHA-256 hashed (never
 /// plaintext). Expire after 5 minutes.
 model OtpCode {
-  id        String     @id @db.Uuid
-  userId    String     @map("user_id") @db.Uuid
-  code      String     @db.VarChar(64) // SHA-256 hex digest
-  channel   OtpChannel
-  expiresAt DateTime   @map("expires_at")
-  used      Boolean    @default(false)
-  createdAt DateTime   @default(now()) @map("created_at")
+  id                String     @id @db.Uuid
+  userId            String     @map("user_id") @db.Uuid
+  code              String?    @db.VarChar(64) // Email SHA-256 digest; phone OTPs stay with Flutterwave
+  providerReference String?    @map("provider_reference") @db.VarChar(128)
+  target            String?    @db.VarChar(254)
+  attempts          Int        @default(0)
+  channel           OtpChannel
+  expiresAt         DateTime   @map("expires_at")
+  used              Boolean    @default(false)
+  createdAt         DateTime   @default(now()) @map("created_at")
 
   user Profile @relation(fields: [userId], references: [id], onDelete: Cascade)
 

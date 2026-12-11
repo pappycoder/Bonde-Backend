@@ -6,6 +6,7 @@ import { billingDate } from '../src/modules/billing/billing.catalog.js';
 import { FlutterwaveCheckout } from '../src/modules/billing/flutterwave-checkout.service.js';
 import { StorageService } from '../src/common/storage/storage.service.js';
 import { ChatAgent } from '../src/modules/chats/chat-agent.js';
+import { ChatWorker } from '../src/modules/chats/chat-worker.service.js';
 import { QueueJobs } from '../src/common/jobs/queue-jobs.service.js';
 import {
   SEED_CHAT_ID,
@@ -260,6 +261,9 @@ describe('Flutterwave bank-transfer payments, annual allowances and private chat
       .post(`/chats/${SEED_CHAT_ID}/turns`)
       .send({ content: 'Review this receipt', requestKey: randomUUID(), fileIds: [upload.body.id] })
       .expect(202);
+    expect(turn.body.status).toBe('RESERVED');
+    expect(reply).not.toHaveBeenCalled();
+    await ctx.app.get(ChatWorker).run();
     await vi.waitFor(() => expect(reply).toHaveBeenCalled(), { timeout: 5000 });
     expect(reply.mock.calls[0][0].messages.at(-1)?.files).toMatchObject([
       { contentType: 'application/pdf', url: 'https://storage.example/private-signed' },

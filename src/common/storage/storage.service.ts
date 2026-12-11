@@ -110,15 +110,17 @@ export class StorageService {
     const encodedPath = this.validatePath(bucketName, path);
     this.assertContentType(bucket, options.contentType);
     this.assertSize(bucket, options.size);
-    const expiresIn = this.clampExpiresIn(bucket, options.expiresIn);
+    // Supabase signed-upload tokens have a fixed two-hour lifetime. Bucket
+    // expiry bounds apply to signed downloads, not this provider endpoint.
+    const expiresIn = 7200;
 
     const body: unknown = await this.request(`/object/upload/sign/${bucketName}/${encodedPath}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ expiresIn }),
+      body: JSON.stringify({}),
     });
 
-    const signedUrl = this.extractSignedPath(body);
+    const signedUrl = this.extractSignedPath(body, true);
     const uploadUrl = signedUrl.startsWith('http') ? signedUrl : `${this.baseUrl}${signedUrl}`;
     return {
       bucket: bucketName,
@@ -335,9 +337,13 @@ export class StorageService {
     return body;
   }
 
-  private extractSignedPath(body: unknown): string {
+  private extractSignedPath(body: unknown, upload = false): string {
     const record = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
-    const value = record.signedUrl ?? record.signedURL ?? record.signed_url;
+    const value =
+      record.signedUrl ??
+      record.signedURL ??
+      record.signed_url ??
+      (upload ? record.url : undefined);
     if (typeof value !== 'string' || value.length === 0) {
       throw new ServiceUnavailableException('Storage returned an invalid signed URL');
     }

@@ -25,7 +25,8 @@ const MAX_SESSIONS = 20;
  * listed so a user can review and revoke the devices signed in to their
  * account. Revoking marks the row and — because `AuthService.refresh` refuses
  * to rotate a revoked `session_id` — blocks that session from ever obtaining
- * another token. Access tokens already issued stay valid until they expire.
+ * another token. The global guard also rejects protected requests from a
+ * revoked session, even while its access token is unexpired.
  */
 @Injectable()
 export class AuthSessionsService {

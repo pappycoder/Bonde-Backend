@@ -326,11 +326,13 @@ describe('App (e2e) — storage', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(
-        async () =>
+        async (input: RequestInfo | URL) =>
           new Response(
-            JSON.stringify({
-              signedUrl: '/object/upload/sign/bonde-avatars/u-123%2Favatar.jpeg?token=t',
-            }),
+            JSON.stringify(
+              String(input).includes('/object/upload/sign/')
+                ? { url: '/object/upload/sign/bonde-avatars/u-123%2Favatar.jpeg?token=t' }
+                : { signedURL: '/object/sign/bonde-avatars/u-123%2Favatar.jpeg?token=t' },
+            ),
             { status: 200 },
           ),
       ),
@@ -363,7 +365,7 @@ describe('App (e2e) — storage', () => {
       method: 'PUT',
       uploadUrl,
       headers: { 'content-type': 'image/jpeg' },
-      expiresIn: 900,
+      expiresIn: 7200,
     });
   });
 
@@ -411,7 +413,7 @@ describe('App (e2e) — storage', () => {
       bucket: 'bonde-avatars',
       path: 'u-123/avatar.jpeg',
       expiresIn: 60,
-      signedUrl: expect.stringContaining(`${process.env.SUPABASE_URL!}/storage/v1/object/upload/`),
+      signedUrl: expect.stringContaining(`${process.env.SUPABASE_URL!}/storage/v1/object/sign/`),
     });
   });
 

@@ -7,7 +7,7 @@ needed overrides into `.env`. Existing secrets are never rewritten.
 
 ## Optional defaults and overrides
 
-Application URLs, rate limits, mail branding, Termii sender, legal URLs and separate
+Application URLs, rate limits, mail branding, Flutterwave OTP sender, legal URLs and separate
 MFA/KYC keys have defaults in code. Firebase is optional: use inline service-account
 JSON or a file path; without either, in-app notifications still work.
 
@@ -25,7 +25,7 @@ THROTTLE_STRICT_BLOCK_DURATION=300000
 THROTTLE_BLOCK_DURATION=60000
 MAIL_LOGO_URL=
 MAIL_ASSET_BASE_URL=
-TERMII_SENDER_ID=Bonde
+FLUTTERWAVE_OTP_SENDER=Bonde
 # MFA_ENCRYPTION_KEY=<optional separate 64-character hex key>
 TERMS_URL=https://www.usebonde.com
 PRIVACY_URL=https://www.usebonde.com
@@ -89,14 +89,14 @@ through the existing admin monitoring configuration, not assumed from a removed 
 
 Empty throttle entries are omitted from deployment manifests. The runtime defaults are:
 
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `THROTTLE_TTL` | `60000` | General counter window: one minute. |
-| `THROTTLE_LIMIT` | `100` | General counter threshold per tracker/route. |
-| `THROTTLE_BLOCK_DURATION` | `60000` | One-minute block after exceeding the general threshold. |
-| `THROTTLE_STRICT_TTL` | `60000` | Strict counter window: one minute. |
-| `THROTTLE_STRICT_LIMIT` | `5` | Strict threshold on marked security-sensitive endpoints. |
-| `THROTTLE_STRICT_BLOCK_DURATION` | `300000` | Five-minute block after exceeding the strict threshold. |
+| Variable                         | Default  | Meaning                                                  |
+| -------------------------------- | -------- | -------------------------------------------------------- |
+| `THROTTLE_TTL`                   | `60000`  | General counter window: one minute.                      |
+| `THROTTLE_LIMIT`                 | `100`    | General counter threshold per tracker/route.             |
+| `THROTTLE_BLOCK_DURATION`        | `60000`  | One-minute block after exceeding the general threshold.  |
+| `THROTTLE_STRICT_TTL`            | `60000`  | Strict counter window: one minute.                       |
+| `THROTTLE_STRICT_LIMIT`          | `5`      | Strict threshold on marked security-sensitive endpoints. |
+| `THROTTLE_STRICT_BLOCK_DURATION` | `300000` | Five-minute block after exceeding the strict threshold.  |
 
 Durations are milliseconds. These remain supported optional overrides; populated
 settings are preserved. Strict throttling is separate from the account passcode

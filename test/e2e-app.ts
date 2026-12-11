@@ -137,6 +137,9 @@ export async function bootE2EApp(options: BootE2EOptions = {}): Promise<BootedE2
     setPrincipal({ role: bondeRole, appMetadata: { role: bondeRole } });
   setPrincipal();
 
+  // One loopback listener per app prevents Supertest from opening/closing an
+  // implicit server around overlapping requests and resetting its peer's socket.
+  await app.listen(0, '127.0.0.1');
   const server = app.getHttpServer();
   return {
     app,

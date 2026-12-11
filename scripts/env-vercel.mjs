@@ -23,6 +23,8 @@ export function normalize(manifest) {
     if (!manifest[scope] || typeof manifest[scope] !== 'object' || Array.isArray(manifest[scope]))
       throw new Error(`Missing ${scope} object`);
     for (const [key, raw] of Object.entries(manifest[scope])) {
+      if (key.startsWith('TERMII_'))
+        throw new Error('Retired SMS variable: ' + key + '; use Flutterwave OTP');
       if (/^(PAYSTACK|SAFE_?HAVEN)_/.test(key) || Object.hasOwn(retiredPaymentVariables, key))
         throw new Error(
           `Retired payment variable: ${key}${retiredPaymentVariables[key] ? `; use ${retiredPaymentVariables[key]}` : '; remove it'}`,
@@ -36,7 +38,7 @@ export function normalize(manifest) {
       const value = raw === null ? '' : String(raw);
       if (placeholder(value))
         throw new Error(`Unreadable/placeholder value cannot be synced: ${key}`);
-      if (scope === 'shared' && isolated.test(key))
+      if (scope === 'shared' && isolated.test(key) && key !== 'FLUTTERWAVE_OTP_SENDER')
         throw new Error(`Environment-specific variable cannot be shared: ${key}`);
       if (
         (manifest.project.kind === 'mobile' ||

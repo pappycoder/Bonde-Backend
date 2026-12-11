@@ -166,6 +166,39 @@ describe('SupabaseAuthClient', () => {
     });
   });
 
+  it.each(['password', 'refresh_token'] as const)(
+    'tracks the session_id JWT claim for %s grants without a user session_id',
+    async (grant) => {
+      const id = '2512fa1b-9a6b-4d18-8c82-1862dd37a38c';
+      const accessToken = [
+        'eyJhbGciOiJIUzI1NiJ9',
+        Buffer.from(JSON.stringify({ sub: 'u1', session_id: id })).toString('base64url'),
+        'signature',
+      ].join('.');
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(
+          async () =>
+            new Response(
+              JSON.stringify({
+                access_token: accessToken,
+                refresh_token: 'rt',
+                expires_in: 3600,
+                user: { id: 'u1', email: 'a@b.com' },
+              }),
+              { status: 200 },
+            ),
+        ),
+      );
+      const client = makeClient();
+      const session =
+        grant === 'password'
+          ? await client.signInWithPassword('a@b.com', 'good')
+          : await client.refresh('rt');
+      expect(session.sessionId).toBe(id);
+    },
+  );
+
   it('sends grant_type in the query string, not only the JSON body', async () => {
     const fetchMock = vi.fn(
       async (_url: string, _init: RequestInit) =>

@@ -68,10 +68,7 @@ export interface AppConfig {
     logoUrl?: string;
     assetBaseUrl?: string;
   };
-  termii: {
-    apiKey: string;
-    senderId: string;
-  };
+  flutterwaveOtp: { sender: string };
   push: {
     /// Path to the FCM service-account JSON. Empty/absent disables push
     /// delivery (dev-local apps still get in-app notifications).
@@ -149,8 +146,8 @@ export default (): AppConfig => ({
   nodeEnv: process.env.NODE_ENV ?? 'development',
   profileHub: {
     billingEnabled: true,
-    termsUrl: process.env.TERMS_URL || 'https://www.usebonde.com',
-    privacyUrl: process.env.PRIVACY_URL || 'https://www.usebonde.com',
+    termsUrl: process.env.TERMS_URL || 'https://www.usebonde.com/terms',
+    privacyUrl: process.env.PRIVACY_URL || 'https://www.usebonde.com/privacy',
     subscriptionTermsUrl: process.env.SUBSCRIPTION_TERMS_URL || 'https://www.usebonde.com',
   },
   port: Number(process.env.PORT ?? 3001),
@@ -192,10 +189,7 @@ export default (): AppConfig => ({
     logoUrl: process.env.MAIL_LOGO_URL,
     assetBaseUrl: process.env.MAIL_ASSET_BASE_URL,
   },
-  termii: {
-    apiKey: process.env.TERMII_API_KEY ?? '',
-    senderId: process.env.TERMII_SENDER_ID ?? 'Bonde',
-  },
+  flutterwaveOtp: { sender: process.env.FLUTTERWAVE_OTP_SENDER ?? 'Bonde' },
   encryption: {
     cardKey: process.env.CARD_ENCRYPTION_KEY!,
     // Separate key for authenticator secrets; falls back to the app-wide key so

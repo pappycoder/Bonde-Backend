@@ -71,6 +71,8 @@ describe('WalletInsightsService', () => {
         where: expect.objectContaining({
           userId: 'user-a',
           currency: 'NGN',
+          retiredAt: null,
+          retirementReason: null,
           monthlyLimit: { gt: 0 },
         }),
       }),

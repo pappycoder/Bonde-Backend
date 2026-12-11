@@ -18,6 +18,7 @@ import {
   Headers,
   HttpCode,
   Param,
+  NotFoundException,
   ParseUUIDPipe,
   Post,
   ServiceUnavailableException,
@@ -187,9 +188,10 @@ export class FinanceController {
     @CurrentUser() p: AuthPrincipal,
     @Param('key') key: string,
   ) {
-    const op = await this.prisma.financeOperation.findUniqueOrThrow({
+    const op = await this.prisma.financeOperation.findUnique({
       where: { userId_idempotencyKey: { userId: p.userId, idempotencyKey: key } },
     });
+    if (!op) throw new NotFoundException('Financial action not found');
     return this.finance.viewOperation(op);
   }
   @Post('operation-key/:key/abandon')

@@ -41,6 +41,8 @@ export class WalletInsightsService {
           issuer: 'sudo',
           currency: 'NGN',
           status: { in: [CardStatus.ACTIVE, CardStatus.PAUSED] },
+          retiredAt: null,
+          retirementReason: null,
           monthlyLimit: { gt: 0 },
         },
         include: { locks: { where: { isActive: true }, orderBy: { createdAt: 'asc' } } },
