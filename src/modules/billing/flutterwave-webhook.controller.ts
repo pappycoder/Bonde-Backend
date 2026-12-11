@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Headers,
@@ -9,6 +10,7 @@ import {
 } from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
 import { ApiTags } from '@nestjs/swagger';
+import { PinoLogger } from 'nestjs-pino';
 import type { Request } from 'express';
 import { Public } from '../auth/decorators/public.decorator.js';
 import {
@@ -26,6 +28,7 @@ export class FlutterwaveWebhookController {
     private readonly client: FlutterwaveClient,
     private readonly events: FinanceEvents,
     private readonly billing: BillingService,
+    private readonly logger: PinoLogger,
   ) {}
   @Post('flutterwave')
   @Public()
@@ -38,8 +41,40 @@ export class FlutterwaveWebhookController {
     @Body() body: Record<string, unknown>,
   ) {
     this.client.verifySignature(request.rawBody, signature, signedHeader);
-    const type = string(body.event),
+    let type: string;
+    let data: Record<string, unknown>;
+    if (typeof body.event === 'string' && body.event) {
+      type = body.event;
       data = object(body.data);
+    } else if (
+      body.data === undefined &&
+      (body['event.type'] === 'BANK_TRANSFER_TRANSACTION' ||
+        body['event.type'] === 'CARD_TRANSACTION')
+    ) {
+      // Some accounts deliver the flat legacy envelope even for v3 payments.
+      // These fields locate a payment; all value still comes from provider verification.
+      type = 'charge.completed';
+      data = { id: body.id, tx_ref: body.tx_ref ?? body.txRef };
+      if (
+        !(
+          (typeof data.id === 'number' && Number.isSafeInteger(data.id) && data.id > 0) ||
+          (typeof data.id === 'string' && /^\d+$/.test(data.id))
+        ) ||
+        typeof data.tx_ref !== 'string' ||
+        !data.tx_ref
+      )
+        throw new BadRequestException('Invalid Flutterwave payment notification');
+    } else {
+      this.logger.warn(
+        {
+          eventPresent: typeof body.event === 'string',
+          eventTypePresent: typeof body['event.type'] === 'string',
+          dataPresent: !!body.data,
+        },
+        'Unexpected authenticated Flutterwave webhook envelope',
+      );
+      throw new BadRequestException('Unsupported Flutterwave notification format');
+    }
     if (type.startsWith('chargeback.')) {
       await this.events.receive('flutterwave', type, String(data.id), {}, true);
     } else if (type === 'charge.completed') {

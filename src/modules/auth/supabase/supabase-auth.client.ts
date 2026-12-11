@@ -1,3 +1,4 @@
+import { decodeJwt } from 'jose';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { AppConfig } from '../../../config/configuration.js';
@@ -236,9 +237,29 @@ export class SupabaseAuthClient implements SupabaseAuthGateway {
       accessToken: session.access_token,
       refreshToken: session.refresh_token,
       expiresIn: session.expires_in,
-      sessionId: session.user.session_id ?? null,
+      sessionId: this.providerSessionId(session),
       user: this.toUser(session.user),
     };
+  }
+
+  private providerSessionId(session: GoTrueTokenResponse): string | null {
+    // This token comes directly from the configured GoTrue token endpoint, not
+    // from a caller. Decode only to mirror its session; the global JWKS guard
+    // still verifies signatures and expiry before authorizing any API request.
+    try {
+      const claims = decodeJwt(session.access_token);
+      if (
+        claims.sub === session.user.id &&
+        typeof claims.session_id === 'string' &&
+        claims.session_id.length > 0 &&
+        claims.session_id.length <= 64
+      ) {
+        return claims.session_id;
+      }
+    } catch {
+      // Preserve compatibility with older provider adapters without JWT claims.
+    }
+    return session.user.session_id ?? null;
   }
 
   private async request<T>(

@@ -186,6 +186,9 @@ export const envValidationSchema = Joi.object({
   THROTTLE_STRICT_LIMIT: Joi.number().integer().min(1).default(5),
   THROTTLE_STRICT_BLOCK_DURATION: Joi.number().integer().min(0).default(300_000),
 
+  TERMII_API_KEY: Joi.forbidden(),
+  TERMII_SENDER_ID: Joi.forbidden(),
+  FLUTTERWAVE_OTP_SENDER: Joi.string().trim().min(1).max(11).default('Bonde'),
   RESEND_API_KEY: Joi.string().required(),
   RESEND_FROM_EMAIL: Joi.string().email().default('noreply@bonde.app'),
   MAIL_LOGO_URL: Joi.string()
@@ -196,9 +199,6 @@ export const envValidationSchema = Joi.object({
     .uri({ scheme: ['https'] })
     .optional()
     .allow(''),
-
-  TERMII_API_KEY: Joi.string().optional().allow('').default(''),
-  TERMII_SENDER_ID: Joi.string().max(11).default('Bonde'),
 
   // FCM push delivery. Optional — when unset, `registerDevice` endpoints keep
   // working but `NotificationsService.create` skips push dispatch (in-app

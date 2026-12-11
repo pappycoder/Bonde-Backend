@@ -89,6 +89,53 @@ describe('AI credit admission and settlement (e2e)', () => {
     });
     expect(grant).toMatchObject({ remaining: 0, reserved: 1 });
   });
+  it.each(['RESERVED', 'RUNNING'])(
+    'releases a %s credit when its chat is deleted',
+    async (state) => {
+      await balance();
+      const submitted = await turns.submit(SEED_USER_ID, SEED_CHAT_ID, 'Find a laptop');
+      const running =
+        state === 'RUNNING'
+          ? await turns.begin(SEED_USER_ID, SEED_CHAT_ID, submitted.message.id)
+          : null;
+      await ctx.http.delete(`/chats/${SEED_CHAT_ID}`).expect(200);
+      const grant = await ctx.prisma.aiCreditGrant.findFirstOrThrow({
+        where: { userId: SEED_USER_ID },
+      });
+      expect(grant).toMatchObject({ remaining: 1, reserved: 0 });
+      expect(
+        await ctx.prisma.aiChatTurn.findUniqueOrThrow({ where: { id: submitted.turn.id } }),
+      ).toMatchObject({
+        status: 'FAILED',
+        failureCode: 'CHAT_DELETED',
+        leaseUntil: null,
+      });
+      if (running) await expect(turns.complete(running, content, true)).rejects.toThrow('expired');
+      await ctx.http.delete(`/chats/${SEED_CHAT_ID}`).expect(404);
+      expect(
+        await ctx.prisma.aiCreditEntry.count({ where: { userId: SEED_USER_ID, kind: 'RELEASE' } }),
+      ).toBe(1);
+    },
+  );
+  it('requeues a failed request identity once without duplicating its message', async () => {
+    await balance();
+    const key = randomUUID();
+    const first = await turns.submit(SEED_USER_ID, SEED_CHAT_ID, 'Find headphones', key);
+    const running = await turns.begin(SEED_USER_ID, SEED_CHAT_ID, first.message.id);
+    await turns.fail(running);
+    const retry = await turns.submit(SEED_USER_ID, SEED_CHAT_ID, 'Find headphones', key);
+    const again = await turns.submit(SEED_USER_ID, SEED_CHAT_ID, 'Find headphones', key);
+    expect(retry.turn).toMatchObject({ id: first.turn.id, status: 'RESERVED', attempt: 2 });
+    expect(again.message.id).toBe(first.message.id);
+    expect(
+      await ctx.prisma.aiCreditGrant.findFirstOrThrow({ where: { userId: SEED_USER_ID } }),
+    ).toMatchObject({ remaining: 0, reserved: 1 });
+    const second = await turns.begin(SEED_USER_ID, SEED_CHAT_ID, first.message.id);
+    await turns.complete(second, content, true);
+    expect(
+      await ctx.prisma.aiCreditEntry.count({ where: { userId: SEED_USER_ID, kind: 'CONSUME' } }),
+    ).toBe(1);
+  });
   it('reuses a request identity, charges once, and blocks the next message', async () => {
     await balance();
     const key = randomUUID();

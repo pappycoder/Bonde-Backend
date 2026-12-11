@@ -1,21 +1,21 @@
 import { Module } from '@nestjs/common';
 import { OtpController } from './otp.controller.js';
 import { OtpService } from './otp.service.js';
-import { RoutingOtpSender } from './otp-sender.routing.js';
+import { PhoneVerificationService } from './phone-verification.service.js';
+import { FlutterwaveOtpClient } from './flutterwave-otp.client.js';
 import { ResendOtpSender } from './resend-otp.sender.js';
-import { TermiiOtpSender } from './termii-otp.sender.js';
 import { OTP_SENDER } from './otp-sender.interface.js';
 
 @Module({
   controllers: [OtpController],
   providers: [
     OtpService,
-    TermiiOtpSender,
+    FlutterwaveOtpClient,
+    PhoneVerificationService,
     ResendOtpSender,
-    RoutingOtpSender,
     {
       provide: OTP_SENDER,
-      useExisting: RoutingOtpSender,
+      useExisting: ResendOtpSender,
     },
   ],
   exports: [OtpService, OTP_SENDER],

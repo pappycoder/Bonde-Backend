@@ -23,6 +23,7 @@ const savedRow = { id: 'addr-1', ...address, isDefault: true };
 
 function setup() {
   const prisma = {
+    $queryRaw: vi.fn(async () => [{ id: 'owner' }]),
     profile: {
       findUnique: vi.fn(async () => ({
         fullName: 'Amina Sule',
@@ -125,6 +126,12 @@ describe('saved address management', () => {
     const { service, prisma } = setup();
     prisma.deliveryAddress.count.mockResolvedValue(MAX_SAVED_ADDRESSES as never);
     await expect(service.create('owner', address)).rejects.toThrow('at most 10');
+    expect(prisma.deliveryAddress.create).not.toHaveBeenCalled();
+  });
+  it('rejects writes when the owner profile has disappeared', async () => {
+    const { service, prisma } = setup();
+    prisma.$queryRaw.mockResolvedValue([]);
+    await expect(service.create('owner', address)).rejects.toThrow('Profile not found');
     expect(prisma.deliveryAddress.create).not.toHaveBeenCalled();
   });
   it('updates only an owned address with the supplied fields', async () => {

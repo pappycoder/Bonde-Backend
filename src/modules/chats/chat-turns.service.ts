@@ -40,6 +40,7 @@ export class ChatTurnsService implements OnModuleInit, OnModuleDestroy {
       await this.credits.lock(tx, userId);
       if (!(await tx.chat.findFirst({ where: { id: chatId, userId } })))
         throw new NotFoundException('Chat not found');
+      await this.releaseStale(tx, userId);
       const existing = await tx.aiChatTurn.findUnique({
         where: { userId_requestKey: { userId, requestKey } },
       });
@@ -53,6 +54,29 @@ export class ChatTurnsService implements OnModuleInit, OnModuleDestroy {
         });
         if (bound.length !== fileIds.length || bound.some((file) => !fileIds.includes(file.id)))
           throw new ConflictException('Request identity belongs to different attachments');
+        if (existing.status === 'FAILED') {
+          const active = await tx.aiChatTurn.findFirst({
+            where: { userId, status: { in: ['RESERVED', 'RUNNING'] } },
+          });
+          if (active)
+            throw new ConflictException({
+              code: 'AI_TURN_RUNNING',
+              message: 'Wait for your current assistant reply to finish.',
+            });
+          const attempt = existing.attempt + 1;
+          const grantId = await this.credits.reserve(tx, userId, `${existing.id}:${attempt}`);
+          const turn = await tx.aiChatTurn.update({
+            where: { id: existing.id },
+            data: {
+              grantId,
+              attempt,
+              status: 'RESERVED',
+              failureCode: null,
+              leaseUntil: new Date(Date.now() + 120_000),
+            },
+          });
+          return { turn, message };
+        }
         return { turn: existing, message };
       }
       if (fileIds.length) {
@@ -71,7 +95,6 @@ export class ChatTurnsService implements OnModuleInit, OnModuleDestroy {
           );
       }
       const id = randomUUID();
-      await this.releaseStale(tx, userId);
       const active = await tx.aiChatTurn.findFirst({
         where: { userId, status: { in: ['RESERVED', 'RUNNING'] } },
       });

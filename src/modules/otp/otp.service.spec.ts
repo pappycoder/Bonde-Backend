@@ -71,8 +71,9 @@ function makeService(
     $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({ otpCode, profile })),
   };
 
-  const service = new OtpService(prisma as never, sender as never);
-  return { service, sender, captured, prisma };
+  const phoneVerification = { send: vi.fn(async () => {}), verify: vi.fn(async () => {}) };
+  const service = new OtpService(prisma as never, sender as never, phoneVerification as never);
+  return { service, sender, captured, prisma, phoneVerification };
 }
 
 describe('OtpService.send', () => {
@@ -81,7 +82,7 @@ describe('OtpService.send', () => {
   it('rejects a target that does not belong to the principal', async () => {
     const { service, sender } = makeService();
     await expect(
-      service.send(PRINCIPAL, { channel: OtpChannel.PHONE, target: '+2348999999999' }),
+      service.send(PRINCIPAL, { channel: OtpChannel.EMAIL, target: '+2348999999999' }),
     ).rejects.toThrow(BadRequestException);
     expect(sender.send).not.toHaveBeenCalled();
   });
@@ -89,7 +90,7 @@ describe('OtpService.send', () => {
   it('sends a 4-digit code and stores only its SHA-256 digest', async () => {
     const { service, captured, prisma } = makeService();
     await expect(
-      service.send(PRINCIPAL, { channel: OtpChannel.PHONE, target: PHONE }),
+      service.send(PRINCIPAL, { channel: OtpChannel.EMAIL, target: EMAIL }),
     ).resolves.toEqual({ status: 'sent' });
 
     expect(captured).toHaveLength(1);
@@ -101,9 +102,9 @@ describe('OtpService.send', () => {
 
   it('invalidates previous unused codes for the same channel', async () => {
     const { service, prisma } = makeService();
-    await service.send(PRINCIPAL, { channel: OtpChannel.PHONE, target: PHONE });
+    await service.send(PRINCIPAL, { channel: OtpChannel.EMAIL, target: EMAIL });
     expect(prisma.otpCode.updateMany).toHaveBeenCalledWith({
-      where: { userId: USER_ID, channel: OtpChannel.PHONE, used: false },
+      where: { userId: USER_ID, channel: OtpChannel.EMAIL, used: false },
       data: { used: true },
     });
   });
@@ -117,10 +118,10 @@ describe('OtpService.send', () => {
     const { service, prisma } = makeService({ sender: failingSender });
 
     await expect(
-      service.send(PRINCIPAL, { channel: OtpChannel.PHONE, target: PHONE }),
+      service.send(PRINCIPAL, { channel: OtpChannel.EMAIL, target: EMAIL }),
     ).rejects.toThrow(ServiceUnavailableException);
     expect(prisma.otpCode.updateMany).toHaveBeenCalledWith({
-      where: { userId: USER_ID, channel: OtpChannel.PHONE, used: false },
+      where: { userId: USER_ID, channel: OtpChannel.EMAIL, used: false },
       data: { used: true },
     });
   });
@@ -132,39 +133,39 @@ describe('OtpService.verify', () => {
   it('rejects an unknown/expired code', async () => {
     const { service } = makeService();
     await expect(
-      service.verify(PRINCIPAL, { channel: OtpChannel.PHONE, target: PHONE, code: '0000' }),
+      service.verify(PRINCIPAL, { channel: OtpChannel.EMAIL, target: EMAIL, code: '0000' }),
     ).rejects.toThrow(BadRequestException);
   });
 
   it('rejects a wrong code', async () => {
     const { service, captured, prisma } = makeService();
-    await service.send(PRINCIPAL, { channel: OtpChannel.PHONE, target: PHONE });
+    await service.send(PRINCIPAL, { channel: OtpChannel.EMAIL, target: EMAIL });
     const sent = captured[0];
 
     const wrong = sent === '0000' ? '0001' : '0000';
     (prisma.otpCode.findFirst as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
       id: 'otp-1',
       userId: USER_ID,
-      channel: OtpChannel.PHONE,
+      channel: OtpChannel.EMAIL,
       code: digest(sent),
       expiresAt: new Date(Date.now() + 60_000),
       used: false,
       createdAt: new Date(),
     });
     await expect(
-      service.verify(PRINCIPAL, { channel: OtpChannel.PHONE, target: PHONE, code: wrong }),
+      service.verify(PRINCIPAL, { channel: OtpChannel.EMAIL, target: EMAIL, code: wrong }),
     ).rejects.toThrow(BadRequestException);
   });
 
-  it('verifies, marks the code single-use, and flags the phone verified', async () => {
+  it('verifies, marks the code single-use, and flags the email verified', async () => {
     const { service, captured, prisma } = makeService();
-    await service.send(PRINCIPAL, { channel: OtpChannel.PHONE, target: PHONE });
+    await service.send(PRINCIPAL, { channel: OtpChannel.EMAIL, target: EMAIL });
     const sent = captured[0];
 
     (prisma.otpCode.findFirst as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
       id: 'otp-1',
       userId: USER_ID,
-      channel: OtpChannel.PHONE,
+      channel: OtpChannel.EMAIL,
       code: digest(sent),
       expiresAt: new Date(Date.now() + 60_000),
       used: false,
@@ -172,7 +173,7 @@ describe('OtpService.verify', () => {
     });
 
     await expect(
-      service.verify(PRINCIPAL, { channel: OtpChannel.PHONE, target: PHONE, code: sent }),
+      service.verify(PRINCIPAL, { channel: OtpChannel.EMAIL, target: EMAIL, code: sent }),
     ).resolves.toEqual({ verified: true });
 
     expect(prisma.otpCode.update).toHaveBeenCalledWith({
@@ -181,7 +182,7 @@ describe('OtpService.verify', () => {
     });
     expect(prisma.profile.update).toHaveBeenCalledWith({
       where: { id: USER_ID },
-      data: { phoneVerified: true },
+      data: { emailVerified: true },
     });
   });
 
@@ -210,25 +211,21 @@ describe('OtpService.verify', () => {
     });
   });
 
-  it('does not mark a phone verified unless it matches the stored profile phone', async () => {
-    const { service, captured, prisma } = makeService({
-      profile: { findUnique: vi.fn(async () => ({ phone: '+2348999999999' })) },
-    });
-    const principal = { ...PRINCIPAL, phone: '+2348000000001' };
-    const target = '+2348000000001';
+  it('delegates owned phone delivery and validation without generating a local code', async () => {
+    const { service, sender, prisma, phoneVerification } = makeService();
+    await service.send(PRINCIPAL, { channel: OtpChannel.PHONE, target: PHONE });
+    await service.verify(PRINCIPAL, { channel: OtpChannel.PHONE, target: PHONE, code: '123456' });
+    expect(phoneVerification.send).toHaveBeenCalledWith(PRINCIPAL, PHONE);
+    expect(phoneVerification.verify).toHaveBeenCalledWith(PRINCIPAL, PHONE, '123456');
+    expect(sender.send).not.toHaveBeenCalled();
+    expect(prisma.otpCode.create).not.toHaveBeenCalled();
+  });
 
-    await service.send(principal, { channel: OtpChannel.PHONE, target });
-    (prisma.otpCode.findFirst as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
-      id: 'otp-3',
-      userId: USER_ID,
-      channel: OtpChannel.PHONE,
-      code: digest(captured[0]),
-      expiresAt: new Date(Date.now() + 60_000),
-      used: false,
-      createdAt: new Date(),
-    });
-
-    await service.verify(principal, { channel: OtpChannel.PHONE, target, code: captured[0] });
-    expect(prisma.profile.update).not.toHaveBeenCalled();
+  it('blocks unowned phone delivery before contacting Flutterwave', async () => {
+    const { service, phoneVerification } = makeService();
+    await expect(
+      service.send(PRINCIPAL, { channel: OtpChannel.PHONE, target: '+2348999999999' }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(phoneVerification.send).not.toHaveBeenCalled();
   });
 });

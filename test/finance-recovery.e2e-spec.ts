@@ -39,6 +39,16 @@ describe('abandoned mobile payment keys', () => {
     return (await ctx.http.post('/finance/proof').send({ command, passcode: '1234' }).expect(201))
       .body.proof as string;
   }
+  it('returns 404 for an unrecorded key so the original request can safely retry', async () => {
+    await ctx.http.get(`/finance/operation-key/${key}`).expect(404);
+    const token = await proof();
+    const submitted = await submit(token);
+    expect(submitted.status).toBe(201);
+    expect(submitted.body.status).toBe('SUCCEEDED');
+    const recovered = await ctx.http.get(`/finance/operation-key/${key}`).expect(200);
+    expect(recovered.body.id).toBe(submitted.body.id);
+    expect(await ctx.prisma.financeJournal.count()).toBe(2);
+  });
   it('fences a delayed submission without moving money or consuming its proof', async () => {
     const token = await proof();
     const abandoned = await ctx.http

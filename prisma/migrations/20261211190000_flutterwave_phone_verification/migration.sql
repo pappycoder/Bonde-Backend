@@ -1,0 +1,2 @@
+ALTER TABLE "otp_codes" ALTER COLUMN "code" DROP NOT NULL;
+ALTER TABLE "otp_codes" ADD COLUMN "provider_reference" VARCHAR(128), ADD COLUMN "target" VARCHAR(254), ADD COLUMN "attempts" INTEGER NOT NULL DEFAULT 0;
