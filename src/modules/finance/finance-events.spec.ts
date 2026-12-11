@@ -3,6 +3,54 @@ import { Prisma } from '@prisma/client';
 import { FinanceEvents, sudoTransactionAmount } from './finance-events.service.js';
 import { FinanceWorker } from './finance-worker.service.js';
 const decimal = (value: string) => new Prisma.Decimal(value);
+describe('duplicate webhook insert races', () => {
+  function setup(error: Error, winner: unknown) {
+    const inbox = {
+      upsert: vi.fn().mockRejectedValue(error),
+      findUnique: vi.fn().mockResolvedValue(winner),
+    };
+    const post = vi.fn();
+    const events = new FinanceEvents(
+      { financeInbox: inbox } as never,
+      { post } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    return { events, inbox, post };
+  }
+  const duplicate = () =>
+    new Prisma.PrismaClientKnownRequestError('duplicate delivery', {
+      code: 'P2002',
+      clientVersion: 'test',
+    });
+  it('acknowledges the exact winning processed delivery without posting again', async () => {
+    const { events, inbox, post } = setup(duplicate(), { id: 'winner', status: 'PROCESSED' });
+    await expect(
+      events.receive('flutterwave', 'charge.completed', '9001', {}, true),
+    ).resolves.toEqual({ received: true });
+    expect(inbox.findUnique).toHaveBeenCalledWith({
+      where: {
+        provider_reference: { provider: 'flutterwave', reference: 'charge.completed:9001::' },
+      },
+    });
+    expect(post).not.toHaveBeenCalled();
+  });
+  it('does not acknowledge a duplicate-key error without a matching delivery', async () => {
+    const error = duplicate();
+    const { events } = setup(error, null);
+    await expect(events.receive('flutterwave', 'charge.completed', '9001')).rejects.toBe(error);
+  });
+  it('does not hide a different database failure', async () => {
+    const error = new Error('database unavailable');
+    const { events, inbox } = setup(error, null);
+    await expect(events.receive('flutterwave', 'charge.completed', '9001')).rejects.toBe(error);
+    expect(inbox.findUnique).not.toHaveBeenCalled();
+  });
+});
 describe('retired provider event fencing', () => {
   it('quarantines an unknown historical event without calling the issuer or posting money', async () => {
     const update = vi.fn(),

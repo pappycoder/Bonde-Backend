@@ -29,6 +29,7 @@ import { FlutterwaveCheckout } from './flutterwave-checkout.service.js';
 import type { VerifiedPayment } from './flutterwave-checkout.service.js';
 import { BillingOrderDto } from './billing.dto.js';
 import { QueueJobs } from '../../common/jobs/queue-jobs.service.js';
+import { ProviderError } from '../finance/providers.js';
 
 @Injectable()
 export class BillingService {
@@ -213,7 +214,7 @@ export class BillingService {
       if (order.checkoutStartedAt) return { order, start: false };
       const started = await tx.billingOrder.update({
         where: { id },
-        data: { checkoutStartedAt: new Date() },
+        data: { checkoutStartedAt: new Date(), failureReason: null },
       });
       return { order: started, start: true, profile };
     });
@@ -232,10 +233,33 @@ export class BillingService {
         'Checkout is awaiting confirmation. Check its status before starting another payment.',
       );
     }
-    const checkout = await this.flutterwave.checkout(
-      { ...prepared.order, amount: prepared.order.amount.toFixed(2) },
-      { email: prepared.profile!.email },
-    );
+    let checkout: Awaited<ReturnType<FlutterwaveCheckout['checkout']>>;
+    try {
+      checkout = await this.flutterwave.checkout(
+        { ...prepared.order, amount: prepared.order.amount.toFixed(2) },
+        { email: prepared.profile!.email },
+      );
+    } catch (error) {
+      // Only a definitive rejection proves no hosted checkout was created.
+      // A timeout, invalid response or lost database write must remain claimed
+      // so retries cannot create a second payment page with an uncertain result.
+      if (error instanceof ProviderError && error.definitive)
+        await this.prisma.billingOrder.updateMany({
+          where: {
+            id,
+            userId,
+            status: 'PENDING',
+            checkoutProvider: 'flutterwave',
+            checkoutStartedAt: prepared.order.checkoutStartedAt,
+            checkoutUrl: null,
+          },
+          data: {
+            checkoutStartedAt: null,
+            failureReason: 'Secure checkout was rejected before it could start. Please try again.',
+          },
+        });
+      throw error;
+    }
     await this.prisma.billingOrder.update({
       where: { id },
       data: { checkoutUrl: checkout.authorizationUrl },
@@ -644,20 +668,32 @@ export class BillingService {
       const idempotencyKey = createHash('sha256')
         .update(`renewal:${profile.id}:${profile.cardPlanExpiresAt.toISOString()}`)
         .digest('hex');
-      const order = await this.prisma.billingOrder.upsert({
-        where: { userId_idempotencyKey: { userId: profile.id, idempotencyKey } },
-        create: {
-          id: randomUUID(),
-          userId: profile.id,
-          idempotencyKey,
-          kind: 'PREMIUM',
-          productId: paid.productId,
-          amount: paid.amount,
-          credits: paid.credits,
-          paymentMethod: 'WALLET',
-        },
-        update: {},
-      });
+      const order = await this.prisma.billingOrder
+        .upsert({
+          where: { userId_idempotencyKey: { userId: profile.id, idempotencyKey } },
+          create: {
+            id: randomUUID(),
+            userId: profile.id,
+            idempotencyKey,
+            kind: 'PREMIUM',
+            productId: paid.productId,
+            amount: paid.amount,
+            credits: paid.credits,
+            paymentMethod: 'WALLET',
+          },
+          update: {},
+        })
+        .catch(async (error: unknown) => {
+          // Composite-key upserts can race at the database insert. Reuse the
+          // winning order; settle still locks the profile and checks its due date.
+          if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+            const winner = await this.prisma.billingOrder.findUnique({
+              where: { userId_idempotencyKey: { userId: profile.id, idempotencyKey } },
+            });
+            if (winner) return winner;
+          }
+          throw error;
+        });
       if (order.status === 'PENDING')
         await this.settle(profile.id, order.id, profile.cardPlanExpiresAt);
     }
