@@ -3,13 +3,13 @@ import {
   Controller,
   Headers,
   HttpCode,
-  Logger,
   Post,
   Req,
   type RawBodyRequest,
 } from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
 import { ApiTags } from '@nestjs/swagger';
+import { PinoLogger } from 'nestjs-pino';
 import type { Request } from 'express';
 import { Public } from '../auth/decorators/public.decorator.js';
 import {
@@ -23,11 +23,11 @@ import { BillingService } from './billing.service.js';
 @ApiTags('finance-webhooks')
 @Controller('finance/webhooks')
 export class FlutterwaveWebhookController {
-  private readonly logger = new Logger(FlutterwaveWebhookController.name);
   constructor(
     private readonly client: FlutterwaveClient,
     private readonly events: FinanceEvents,
     private readonly billing: BillingService,
+    private readonly logger: PinoLogger,
   ) {}
   @Post('flutterwave')
   @Public()
@@ -60,6 +60,7 @@ export class FlutterwaveWebhookController {
         flatIdPresent: typeof body.id === 'string' || typeof body.id === 'number',
         dataIdPresent: typeof data.id === 'string' || typeof data.id === 'number',
         bodyIsArray: Array.isArray(body),
+        bodyType: typeof body,
         dataPresent: !!body.data,
         referencePresent: typeof data.tx_ref === 'string',
         legacyReferencePresent: typeof data.txRef === 'string',
