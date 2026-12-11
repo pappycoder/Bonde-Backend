@@ -66,8 +66,7 @@ export class DeliveryAddressService {
   }
 
   async create(userId: string, dto: CreateDeliveryAddressDto): Promise<SavedAddressDto> {
-    await this.context(userId);
-    return this.prisma.$transaction(async (tx) => {
+    return this.withOwnerLock(userId, async (tx) => {
       const total = await tx.deliveryAddress.count({ where: { userId } });
       if (total >= MAX_SAVED_ADDRESSES)
         throw new ConflictException(
@@ -84,34 +83,52 @@ export class DeliveryAddressService {
   }
 
   async update(userId: string, id: string, dto: DeliveryAddressInputDto): Promise<SavedAddressDto> {
-    await this.getOwned(userId, id);
-    return this.prisma.deliveryAddress.update({
-      where: { id },
-      data: fields(dto),
-      select: deliveryAddressSelect,
+    return this.withOwnerLock(userId, async (tx) => {
+      await this.getOwned(userId, id, tx);
+      return tx.deliveryAddress.update({
+        where: { id },
+        data: fields(dto),
+        select: deliveryAddressSelect,
+      });
     });
   }
 
   async remove(userId: string, id: string): Promise<{ deleted: true; id: string }> {
-    const existing = await this.getOwned(userId, id);
-    await this.prisma.deliveryAddress.delete({ where: { id } });
-    if (!existing.isDefault) return { deleted: true, id };
-    // Keep payment instructions deterministic: promote the newest survivor.
-    const next = await this.prisma.deliveryAddress.findFirst({
-      where: { userId },
-      orderBy: { updatedAt: 'desc' },
+    return this.withOwnerLock(userId, async (tx) => {
+      const existing = await this.getOwned(userId, id, tx);
+      await tx.deliveryAddress.delete({ where: { id } });
+      if (existing.isDefault) {
+        // Promotion and competing default changes share the owner's lock.
+        const next = await tx.deliveryAddress.findFirst({
+          where: { userId },
+          orderBy: { updatedAt: 'desc' },
+        });
+        if (next)
+          await tx.deliveryAddress.update({
+            where: { id: next.id },
+            data: { isDefault: true },
+          });
+      }
+      return { deleted: true, id };
     });
-    if (next)
-      await this.prisma.deliveryAddress.update({
-        where: { id: next.id },
-        data: { isDefault: true },
-      });
-    return { deleted: true, id };
+  }
+
+  private withOwnerLock<T>(
+    userId: string,
+    work: (tx: Prisma.TransactionClient) => Promise<T>,
+  ): Promise<T> {
+    return this.prisma.$transaction(async (tx) => {
+      const owners = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM profiles WHERE id=${userId}::uuid FOR UPDATE
+      `;
+      if (!owners.length) throw new NotFoundException('Profile not found');
+      return work(tx);
+    });
   }
 
   async makeDefault(userId: string, id: string): Promise<SavedAddressDto> {
-    await this.getOwned(userId, id);
-    return this.prisma.$transaction(async (tx) => {
+    return this.withOwnerLock(userId, async (tx) => {
+      await this.getOwned(userId, id, tx);
       await tx.deliveryAddress.updateMany({ where: { userId }, data: { isDefault: false } });
       return tx.deliveryAddress.update({
         where: { id },
@@ -122,8 +139,8 @@ export class DeliveryAddressService {
   }
 
   /** Ownership check that never leaks existence: foreign and unknown ids both 404. */
-  private async getOwned(userId: string, id: string) {
-    const address = await this.prisma.deliveryAddress.findFirst({ where: { id, userId } });
+  private async getOwned(userId: string, id: string, db: Prisma.TransactionClient = this.prisma) {
+    const address = await db.deliveryAddress.findFirst({ where: { id, userId } });
     if (!address) throw new NotFoundException('Delivery address not found');
     return address;
   }
