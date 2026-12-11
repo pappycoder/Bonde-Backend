@@ -38,7 +38,12 @@ export class ProfileHubService {
       if (!profile) throw new NotFoundException('Profile not found');
       const raw = profile.preferences;
       const existing = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
-      const values = { ...DEFAULT_PREFERENCES, ...existing, ...dto };
+      // Transformed DTOs contain own undefined properties for omitted fields.
+      // Merge only supplied values so one settings page cannot erase another.
+      const supplied = Object.fromEntries(
+        Object.entries(dto).filter(([, value]) => value !== undefined),
+      );
+      const values = { ...DEFAULT_PREFERENCES, ...existing, ...supplied };
       await tx.profile.update({
         where: { id: userId },
         data: { preferences: values as Prisma.InputJsonValue },

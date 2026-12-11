@@ -41,6 +41,17 @@ describe('Profile hub', () => {
       expect.objectContaining({ where: { id: 'owner' } }),
     );
   });
+  it('preserves other settings when transformed DTO fields are omitted', async () => {
+    const f = setup();
+    const dto = plainToInstance(PreferencesDto, { language: 'device' });
+    expect(await f.service.updatePreferences('owner', dto)).toMatchObject({
+      language: 'device',
+      hideBalances: true,
+      theme: 'dark',
+      autoLockSeconds: 60,
+      approvalAlerts: true,
+    });
+  });
   it('requires valid PIN before a deletion request and never deletes data', async () => {
     const f = setup();
     f.passcode.validate.mockRejectedValueOnce(new Error('locked'));
