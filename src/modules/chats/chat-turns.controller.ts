@@ -25,6 +25,7 @@ import type { AuthPrincipal } from '../auth/principal/auth-principal.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { ChatRepliesService } from './chat-replies.service.js';
 import { ChatTurnsService } from './chat-turns.service.js';
+import { QueueJobs } from '../../common/jobs/queue-jobs.service.js';
 
 import { MessageDto } from './chats.dto.js';
 export class ChatTurnViewDto {
@@ -56,6 +57,7 @@ export class ChatTurnsController {
     private readonly turns: ChatTurnsService,
     private readonly replies: ChatRepliesService,
     private readonly prisma: PrismaService,
+    private readonly jobs: QueueJobs,
   ) {}
   @ApiAcceptedResponse({ type: ChatTurnViewDto })
   @Post()
@@ -74,8 +76,15 @@ export class ChatTurnsController {
       dto.requestKey,
       dto.fileIds,
     );
-    if (turn.status !== 'COMPLETED' && turn.status !== 'RUNNING')
-      void this.replies.respond(user.userId, chatId, message.id).catch(() => undefined);
+    if (turn.status === 'RESERVED') {
+      if (this.jobs.enabled) {
+        // Vercel can freeze this invocation as soon as 202 is returned. Publish
+        // after the reservation commits; the queue consumer awaits generation.
+        await this.jobs.schedule('chat', new Date());
+      } else {
+        void this.replies.respond(user.userId, chatId, message.id).catch(() => undefined);
+      }
+    }
     return this.turns.status(user.userId, chatId, turn.id);
   }
   @ApiOkResponse({ type: ChatTurnViewDto })
