@@ -156,7 +156,10 @@ A NestJS 12 (ESM) REST API serving both the Bonde admin dashboard and mobile app
 - **OTP**: phone verification uses Flutterwave v3 SMS OTP generation and reference
   validation (six digits, five-minute maximum TTL, five attempts). The provider
   reference and canonical target are stored on an OTP challenge; provider plaintext
-  codes are never read, stored or exposed. Per-owner issuance locks, resend invalidation,
+  codes are never read, stored or exposed by the application. The isolated operator
+  `test:phone-verification:sandbox` script may read a test-key response code in memory
+  only to test the provider contract with send=false; it never calls Bonde, changes
+  a profile or establishes phone ownership. Per-owner issuance locks, resend invalidation,
   atomic attempt counts and atomic consume/profile updates prevent replay and races.
   Failed delivery voids only its own generation. A changed phone or expired/superseded
   challenge cannot mark a profile verified. Flutterwave uses the server-only

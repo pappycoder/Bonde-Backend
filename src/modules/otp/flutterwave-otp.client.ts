@@ -11,9 +11,12 @@ const BASE = 'https://api.flutterwave.com/v3/otps';
 export class FlutterwaveOtpClient {
   private readonly key: string;
   private readonly sender: string;
+  private readonly environment: 'sandbox' | 'production';
 
   constructor(config: ConfigService<AppConfig, true>) {
-    this.key = config.get('finance', { infer: true }).flutterwaveSecretKey ?? '';
+    const finance = config.get('finance', { infer: true });
+    this.key = finance.flutterwaveSecretKey ?? '';
+    this.environment = finance.environment ?? 'sandbox';
     this.sender = config.get('flutterwaveOtp', { infer: true }).sender;
   }
 
@@ -68,6 +71,11 @@ export class FlutterwaveOtpClient {
     verification = false,
   ): Promise<Record<string, unknown>> {
     if (!this.key) throw new OtpSendError('Flutterwave OTP is not configured');
+    const expectedPrefix = this.environment === 'sandbox' ? 'FLWSECK_TEST-' : 'FLWSECK-';
+    if (!this.key.startsWith(expectedPrefix))
+      throw new OtpSendError(
+        'Flutterwave OTP credential does not match the configured environment',
+      );
     try {
       const response = await fetch(url, {
         method: 'POST',

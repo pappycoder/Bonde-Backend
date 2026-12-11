@@ -103,4 +103,42 @@ describe('Flutterwave SMS OTP client', () => {
     expect(normalizeVerificationPhone('+1 (650) 555-0123')).toBe('+16505550123');
     expect(() => normalizeVerificationPhone('abc')).toThrow();
   });
+  it.each([
+    ['production', 'FLWSECK_TEST-fixture'],
+    ['sandbox', 'FLWSECK-live-fixture'],
+  ])('refuses mismatched %s credentials before any provider request', async (environment, key) => {
+    const cfg = {
+      get: (name: string) =>
+        name === 'finance' ? { environment, flutterwaveSecretKey: key } : { sender: 'Bonde' },
+    } as never;
+    await expect(new FlutterwaveOtpClient(cfg).create(customer)).rejects.toThrow('does not match');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it('uses live credentials and actual delivery in production without returning a response OTP', async () => {
+    const cfg = {
+      get: (name: string) =>
+        name === 'finance'
+          ? { environment: 'production', flutterwaveSecretKey: 'FLWSECK-live-fixture' }
+          : { sender: 'Bonde' },
+    } as never;
+    vi.mocked(fetch).mockResolvedValue(
+      reply({
+        status: 'success',
+        data: [
+          {
+            medium: 'sms',
+            reference: 'CF-live-fixture',
+            otp: '654321',
+            expiry: new Date(Date.now() + 300000).toISOString(),
+          },
+        ],
+      }),
+    );
+    const result = await new FlutterwaveOtpClient(cfg).create(customer);
+    expect(result).not.toHaveProperty('otp');
+    expect(JSON.parse(vi.mocked(fetch).mock.calls[0]![1]!.body as string).send).toBe(true);
+    expect(vi.mocked(fetch).mock.calls[0]![1]!.headers).toMatchObject({
+      Authorization: 'Bearer FLWSECK-live-fixture',
+    });
+  });
 });
