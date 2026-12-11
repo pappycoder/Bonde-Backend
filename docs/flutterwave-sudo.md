@@ -60,7 +60,9 @@ be credited as deposits. Provider fees use `app_fee` and `merchant_fee` in major
 Bank catalogs use `/banks/NG`; recipient names use `POST /accounts/resolve`.
 `GET /api/finance/withdrawal-fee?amount=…` queries actual Flutterwave transfer fees.
 Proof creation and execution recheck the provider fee; no Paystack fee bands are reused.
-Payouts use `/transfers` with the operation ID as reference. Reconciliation queries by
+Payouts use `/transfers` with the operation ID as reference in live mode; sandbox
+references append `_PMCKDU_1` for Flutterwave's one-minute success simulation.
+The exact reference is stored before the provider call. Reconciliation queries by
 reference and checks amount, currency, bank code and account number before settlement.
 An ambiguous payout is reconciled, never automatically sent again. Liquidity reads
 `/balances/NGN` independently of Sudo balances.
@@ -132,3 +134,30 @@ Vercel functions run in `fra1`, alongside the current Supabase database in
 `eu-central-1`. Keep this placement aligned if the database moves: Sudo requires
 authorization responses within four seconds, and the authorization transaction
 performs serial ledger and policy checks. Gateway timeouts must decline by default.
+
+## Checkout recovery and subscription lifecycle
+
+Checkout creation is claimed before contacting Flutterwave. A definitive provider
+rejection releases only that pending, URL-less attempt, so the owner can retry or
+cancel it. Timeouts, malformed responses and uncertain outcomes remain claimed:
+never clear an old claim merely because reference verification returns no payment.
+The checkout may still accept a payment. A later independently verified payment
+can settle the original pending order once, even if its checkout URL was lost.
+Historical lost links need provider reconciliation before closure or replacement.
+
+Concurrent renewal jobs reuse the winning renewal order when a composite-key
+insert races. Settlement still locks the profile, checks the exact renewal due
+date and cancellation state, and books one balanced debit and credit grant.
+
+`test/billing-lifecycle.e2e-spec.ts` exercises these cases against the disposable
+local PostgreSQL database: duplicate Premium confirmation, cancelled-period
+expiry, concurrent renewal, insufficient renewal funds, annual monthly releases
+across leap-year boundaries, definitive checkout rejection/retry, and uncertain
+checkout recovery with a competing verified callback. Only the test clock moves;
+never change a deployed customer's billing dates to simulate expiry.
+
+Flutterwave's test-mode limitations explicitly exclude virtual-account funding
+and settlement of mock collections into payout balance. Hosted deposit testing
+therefore does not prove a dedicated-account incoming transfer. Keep that check
+open for provider-assisted simulation or separately authorized real-money testing.
+See [test-mode limitations](https://flutterwave.com/gb/support/integrations/are-there-any-limitations-in-test-mode).
