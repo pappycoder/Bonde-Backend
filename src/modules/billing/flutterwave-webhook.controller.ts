@@ -3,6 +3,7 @@ import {
   Controller,
   Headers,
   HttpCode,
+  Logger,
   Post,
   Req,
   type RawBodyRequest,
@@ -22,6 +23,7 @@ import { BillingService } from './billing.service.js';
 @ApiTags('finance-webhooks')
 @Controller('finance/webhooks')
 export class FlutterwaveWebhookController {
+  private readonly logger = new Logger(FlutterwaveWebhookController.name);
   constructor(
     private readonly client: FlutterwaveClient,
     private readonly events: FinanceEvents,
@@ -38,6 +40,32 @@ export class FlutterwaveWebhookController {
     @Body() body: Record<string, unknown>,
   ) {
     this.client.verifySignature(request.rawBody, signature, signedHeader);
+    // Diagnose authenticated provider envelope changes without logging payment data.
+    if (
+      typeof body.event !== 'string' ||
+      !body.event ||
+      !body.data ||
+      typeof body.data !== 'object' ||
+      Array.isArray(body.data) ||
+      (body.event === 'charge.completed' &&
+        typeof (body.data as Record<string, unknown>).tx_ref !== 'string')
+    ) {
+      const data =
+        body.data && typeof body.data === 'object' ? (body.data as Record<string, unknown>) : {};
+      this.logger.warn({
+        message: 'Unexpected authenticated Flutterwave webhook envelope',
+        eventPresent: typeof body.event === 'string',
+        eventTypePresent: typeof body['event.type'] === 'string',
+        typePresent: typeof body.type === 'string',
+        flatIdPresent: typeof body.id === 'string' || typeof body.id === 'number',
+        dataIdPresent: typeof data.id === 'string' || typeof data.id === 'number',
+        bodyIsArray: Array.isArray(body),
+        dataPresent: !!body.data,
+        referencePresent: typeof data.tx_ref === 'string',
+        legacyReferencePresent: typeof data.txRef === 'string',
+        flatReferencePresent: typeof body.txRef === 'string' || typeof body.tx_ref === 'string',
+      });
+    }
     const type = string(body.event),
       data = object(body.data);
     if (type.startsWith('chargeback.')) {
