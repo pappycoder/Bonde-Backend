@@ -129,10 +129,10 @@ describe('Flutterwave phone verification and email OTP (local integration)', () 
   it('accepts equivalent Nigerian formatting and binds the canonical saved phone', async () => {
     await ctx.prisma.profile.update({
       where: { id: SEED_USER_ID },
-      data: { phone: '+2349024563447' },
+      data: { phone: '+2348000000003' },
     });
-    await send('09024563447').expect(201);
-    await verify(sent[0]!.code, '2349024563447').expect(200);
+    await send('08000000003').expect(201);
+    await verify(sent[0]!.code, '2348000000003').expect(200);
     expect(await verified()).toBe(true);
   });
   it('verifies only through Flutterwave and consumes the challenge once', async () => {

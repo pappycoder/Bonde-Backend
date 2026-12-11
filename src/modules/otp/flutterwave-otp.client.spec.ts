@@ -3,7 +3,7 @@ import { FlutterwaveOtpClient } from './flutterwave-otp.client.js';
 import { OtpSendError } from './otp-sender.interface.js';
 import { normalizeVerificationPhone } from './phone-verification.service.js';
 
-const customer = { name: 'Bonde Testing', email: 'qa@example.com', phone: '+2349024563447' };
+const customer = { name: 'Bonde Testing', email: 'qa@example.com', phone: '+2348000000003' };
 const config = {
   get: vi.fn((key: string) =>
     key === 'finance' ? { flutterwaveSecretKey: 'FLWSECK_TEST-fixture' } : { sender: 'Bonde' },
@@ -34,7 +34,7 @@ describe('Flutterwave SMS OTP client', () => {
     expect(url).toBe('https://api.flutterwave.com/v3/otps');
     expect(JSON.parse(options!.body as string)).toEqual({
       length: 6,
-      customer: { ...customer, name: 'Bonde Test', phone: '2349024563447' },
+      customer: { ...customer, name: 'Bonde Test', phone: '2348000000003' },
       sender: 'Bonde',
       send: true,
       medium: ['sms'],
@@ -98,8 +98,8 @@ describe('Flutterwave SMS OTP client', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
   it('normalizes supported Nigerian and international numbers, rejecting arbitrary text', () => {
-    expect(normalizeVerificationPhone('09024563447')).toBe('+2349024563447');
-    expect(normalizeVerificationPhone('2349024563447')).toBe('+2349024563447');
+    expect(normalizeVerificationPhone('08000000003')).toBe('+2348000000003');
+    expect(normalizeVerificationPhone('2348000000003')).toBe('+2348000000003');
     expect(normalizeVerificationPhone('+1 (650) 555-0123')).toBe('+16505550123');
     expect(() => normalizeVerificationPhone('abc')).toThrow();
   });

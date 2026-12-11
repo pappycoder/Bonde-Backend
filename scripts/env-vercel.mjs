@@ -38,7 +38,7 @@ export function normalize(manifest) {
       const value = raw === null ? '' : String(raw);
       if (placeholder(value))
         throw new Error(`Unreadable/placeholder value cannot be synced: ${key}`);
-      if (scope === 'shared' && isolated.test(key))
+      if (scope === 'shared' && isolated.test(key) && key !== 'FLUTTERWAVE_OTP_SENDER')
         throw new Error(`Environment-specific variable cannot be shared: ${key}`);
       if (
         (manifest.project.kind === 'mobile' ||
