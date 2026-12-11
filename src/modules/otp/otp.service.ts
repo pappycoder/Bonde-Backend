@@ -10,6 +10,10 @@ import { OtpChannel, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import type { AuthPrincipal } from '../auth/principal/auth-principal.js';
 import { OTP_SENDER, OtpSendError, type OtpSender } from './otp-sender.interface.js';
+import {
+  PhoneVerificationService,
+  normalizeVerificationPhone,
+} from './phone-verification.service.js';
 import { SendOtpDto, VerifyOtpDto } from './otp.dto.js';
 
 export const OTP_CODE_LENGTH = 4;
@@ -31,12 +35,17 @@ export class OtpService {
   constructor(
     private readonly prisma: PrismaService,
     @Inject(OTP_SENDER) private readonly sender: OtpSender,
+    private readonly phoneVerification: PhoneVerificationService,
   ) {}
 
   /** Authenticated wrapper for `POST /api/otp/send`. */
   async send(principal: AuthPrincipal, dto: SendOtpDto): Promise<{ status: 'sent' }> {
     await this.assertOwnTarget(principal, dto.channel, dto.target);
 
+    if (dto.channel === OtpChannel.PHONE) {
+      await this.phoneVerification.send(principal, dto.target);
+      return { status: 'sent' };
+    }
     const code = await this.generateCode(principal.userId, dto.channel);
     try {
       // Purpose is intentionally left unset: this endpoint only proves control
@@ -58,6 +67,10 @@ export class OtpService {
   async verify(principal: AuthPrincipal, dto: VerifyOtpDto): Promise<{ verified: true }> {
     await this.assertOwnTarget(principal, dto.channel, dto.target);
 
+    if (dto.channel === OtpChannel.PHONE) {
+      await this.phoneVerification.verify(principal, dto.target, dto.code);
+      return { verified: true };
+    }
     const ok = await this.consumeCode(principal.userId, dto.channel, dto.code);
     if (!ok) throw new BadRequestException('Invalid verification code');
     await this.markVerified(principal, dto.channel, dto.target);
@@ -109,7 +122,7 @@ export class OtpService {
       },
       orderBy: { createdAt: 'desc' },
     });
-    if (!candidate) return false;
+    if (!candidate?.code) return false;
 
     if (!this.safeEqual(this.hashCode(code), candidate.code)) return false;
 
@@ -146,7 +159,13 @@ export class OtpService {
       channel === OtpChannel.EMAIL
         ? [principal.email]
         : [principal.phone, profile?.phone ?? null].filter((v): v is string => Boolean(v));
-    if (!allowed.includes(trimmed)) {
+    const owns =
+      channel === OtpChannel.PHONE
+        ? allowed.some(
+            (value) => normalizeVerificationPhone(value!) === normalizeVerificationPhone(trimmed),
+          )
+        : allowed.includes(trimmed);
+    if (!owns) {
       throw new BadRequestException('Target does not belong to this account');
     }
   }

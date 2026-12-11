@@ -48,7 +48,8 @@
     "db:migration:check": "node scripts/db-migration.mjs check",
     "db:migrate:deploy": "node scripts/db-migration.mjs deploy",
     "sandbox:onboard": "pnpm build && node scripts/sandbox-onboard.mjs",
-    "sandbox:deposit": "pnpm build && node scripts/sandbox-deposit.mjs"
+    "sandbox:deposit": "pnpm build && node scripts/sandbox-deposit.mjs",
+    "test:phone-verification": "vitest run src/modules/otp && vitest run --config ./vitest.config.e2e.ts test/otp.e2e-spec.ts"
   },
   "dependencies": {
     "@nestjs/common": "^11.2.6",

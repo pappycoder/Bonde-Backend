@@ -34,7 +34,7 @@ describe('simple shopping configuration', () => {
       DATABASE_URL: 'postgresql://test',
       DIRECT_URL: 'postgresql://test',
       RESEND_API_KEY: 'test-mail',
-      TERMII_API_KEY: 'test-sms',
+      FLUTTERWAVE_OTP_SENDER: 'Bonde',
       CARD_ENCRYPTION_KEY: 'a'.repeat(64),
     });
     expect(result.error).toBeUndefined();

@@ -25,10 +25,15 @@ export class VerifyOtpDto {
   @Length(3, 254)
   target: string;
 
-  @ApiProperty({ example: '4815', description: '4-digit code' })
+  @ApiProperty({
+    example: '4815',
+    description: 'Six digits for phone verification; four digits for email',
+  })
   @IsString()
-  @Length(4, 4)
-  @Matches(/^[0-9]{4}$/, { message: 'code must be 4 digits' })
+  @Length(4, 6)
+  @Matches(/^(?:[0-9]{4}|[0-9]{6})$/, {
+    message: 'code must be four email digits or six phone digits',
+  })
   code: string;
 }
 

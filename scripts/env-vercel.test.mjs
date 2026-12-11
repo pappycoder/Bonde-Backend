@@ -473,3 +473,11 @@ test('rejects all retired provider variables, including Safe Haven variants', ()
     assert.throws(() => normalize(manifest), /Retired payment variable/);
   }
 });
+
+test('retired SMS variables cannot re-enter a manifest', () => {
+  for (const key of ['TERMII_API_KEY', 'TERMII_SENDER_ID']) {
+    const manifest = base();
+    manifest.shared[key] = 'retired';
+    assert.throws(() => normalize(manifest), /Retired SMS variable/);
+  }
+});

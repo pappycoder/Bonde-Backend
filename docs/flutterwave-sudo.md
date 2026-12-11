@@ -161,3 +161,24 @@ and settlement of mock collections into payout balance. Hosted deposit testing
 therefore does not prove a dedicated-account incoming transfer. Keep that check
 open for provider-assisted simulation or separately authorized real-money testing.
 See [test-mode limitations](https://flutterwave.com/gb/support/integrations/are-there-any-limitations-in-test-mode).
+
+## Phone verification
+
+Phone OTPs use Flutterwave v3 POST /otps and POST /otps/:reference/validate.
+The mobile app accepts six digits for phone verification; Resend email/reset codes
+remain four digits. FLUTTERWAVE_OTP_SENDER defaults to Bonde and may be shared
+between deployment environments. OTP requests reuse FLUTTERWAVE_SECRET_KEY;
+that secret remains sensitive and environment-specific. No SMS-provider fallback
+is used, and no provider-generated code is returned to the mobile app.
+
+Canonical E.164 ownership, five-minute expiry, five verification attempts,
+resend invalidation and atomic single-use consumption bind each reference to the
+current account and saved phone. A failed provider request leaves verification
+false. Flutterwave requires funding in its NGN merchant balance for OTPs; its
+documented SMS price is NGN 4 per send. This is an operating cost borne by Bonde,
+not a wallet deduction from the user. Check current provider pricing before launch.
+
+Sources: https://developer.flutterwave.com/docs/otp and
+https://developer.flutterwave.com/api/otps/create-otp.
+
+Run `pnpm test:phone-verification` with local PostgreSQL/Redis to run the provider-contract and phone-security integration tests. These tests stub Flutterwave and never send SMS or modify a hosted account. Live proof requires an SMS delivered to the specified account number and the user entering its code in the app; payment test OTPs are not phone-verification fixtures.

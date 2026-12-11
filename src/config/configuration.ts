@@ -68,10 +68,7 @@ export interface AppConfig {
     logoUrl?: string;
     assetBaseUrl?: string;
   };
-  termii: {
-    apiKey: string;
-    senderId: string;
-  };
+  flutterwaveOtp: { sender: string };
   push: {
     /// Path to the FCM service-account JSON. Empty/absent disables push
     /// delivery (dev-local apps still get in-app notifications).
@@ -192,10 +189,7 @@ export default (): AppConfig => ({
     logoUrl: process.env.MAIL_LOGO_URL,
     assetBaseUrl: process.env.MAIL_ASSET_BASE_URL,
   },
-  termii: {
-    apiKey: process.env.TERMII_API_KEY ?? '',
-    senderId: process.env.TERMII_SENDER_ID ?? 'Bonde',
-  },
+  flutterwaveOtp: { sender: process.env.FLUTTERWAVE_OTP_SENDER ?? 'Bonde' },
   encryption: {
     cardKey: process.env.CARD_ENCRYPTION_KEY!,
     // Separate key for authenticator secrets; falls back to the app-wide key so

@@ -3,8 +3,8 @@ import type { VerificationPurpose } from '../../common/mail/templates/verificati
 
 /**
  * Delivery boundary for one-time codes. The OTP service only talks to this
- * interface — production routing (Termii for SMS, Resend for email) happens
- * behind the `OTP_SENDER` token, and tests stub the token to capture codes.
+ * interface — email delivery through Resend happens
+ * behind the `OTP_SENDER` token (phone verification uses Flutterwave separately), and tests stub the token to capture codes.
  * Implementations must fail closed: any delivery failure throws `OtpSendError`.
  */
 export interface OtpSendRequest {

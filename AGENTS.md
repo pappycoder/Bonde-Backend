@@ -28,7 +28,7 @@ A NestJS 12 (ESM) REST API serving both the Bonde admin dashboard and mobile app
 - Schema uses snake_case mapped columns (`@map`), UUID ids, `Decimal(15,2)` money.
 - Card numbers are encrypted at rest (AES-256-GCM, see `CARD_ENCRYPTION_KEY`);
   never store or log plaintext card numbers.
-- OTP codes are stored SHA-256 hashed (`otp_codes.code` holds the digest).
+- Email OTP codes are stored SHA-256 hashed (`otp_codes.code` holds the digest).
 
 ## Auth (BFF over Supabase + bearer verification)
 - The API is a **BFF for Supabase Auth**: it brokers registration, email
@@ -153,18 +153,20 @@ A NestJS 12 (ESM) REST API serving both the Bonde admin dashboard and mobile app
   `requiresDelivery` overrides mode defaults (retail or unclassified requires delivery;
   flight/subscription/software does not). Mobile confirms delivery details before showing
   the manual merchant/card handoff.
-- **OTP**: codes are **4-digit** (`OTP_CODE_LENGTH = 4`), stored as **SHA-256
-  digests** (never plaintext), 5-min TTL, single-use; sending a new code
-  invalidates earlier ones. `OtpService` exposes principal-free primitives
-  `generateCode(userId, channel)` (returns the plaintext), `consumeCode(userId,
-  channel, code)` (boolean) and `invalidate(userId, channel)`; the `send` /
-  `verify` self-service endpoints wrap them. Targets must be the caller's own
-  email (EMAIL) or principal/profile phone (PHONE). Delivery crosses the
-  `OTP_SENDER` token (`src/modules/otp/otp-sender.interface.ts`) — production
-  backs it with `RoutingOtpSender` (Termii SMS / `ResendOtpSender` for email,
-  which delegates to the shared `MAIL_SENDER` + verification-code template).
-  **Fail closed**: a `OtpSendError` becomes a 503 *and* the just-created code
-  is voided.
+- **OTP**: phone verification uses Flutterwave v3 SMS OTP generation and reference
+  validation (six digits, five-minute maximum TTL, five attempts). The provider
+  reference and canonical target are stored on an OTP challenge; provider plaintext
+  codes are never read, stored or exposed. Per-owner issuance locks, resend invalidation,
+  atomic attempt counts and atomic consume/profile updates prevent replay and races.
+  Failed delivery voids only its own generation. A changed phone or expired/superseded
+  challenge cannot mark a profile verified. Flutterwave uses the server-only
+  FLUTTERWAVE_SECRET_KEY and FLUTTERWAVE_OTP_SENDER (default Bonde).
+  Email verification and password recovery keep four-digit SHA-256-hashed codes,
+  five-minute expiry and Resend delivery under OTP_SENDER.
+  Self-service send/verify targets must belong to the principal/profile.
+  Provider failures fail closed with 503 and never mark the phone verified.
+  Flutterwave requires a funded NGN merchant balance for OTP delivery.
+  Test-mode payment OTP fixtures must never substitute for phone possession proof.
 - **Throttling**: `send`/`verify` are stamped `@StrictThrottle()` (strict
   throttle, env-tuned). The response never includes the code; tests capture it
   by overriding the `OTP_SENDER` provider.

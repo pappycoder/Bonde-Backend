@@ -23,6 +23,8 @@ export function normalize(manifest) {
     if (!manifest[scope] || typeof manifest[scope] !== 'object' || Array.isArray(manifest[scope]))
       throw new Error(`Missing ${scope} object`);
     for (const [key, raw] of Object.entries(manifest[scope])) {
+      if (key.startsWith('TERMII_'))
+        throw new Error('Retired SMS variable: ' + key + '; use Flutterwave OTP');
       if (/^(PAYSTACK|SAFE_?HAVEN)_/.test(key) || Object.hasOwn(retiredPaymentVariables, key))
         throw new Error(
           `Retired payment variable: ${key}${retiredPaymentVariables[key] ? `; use ${retiredPaymentVariables[key]}` : '; remove it'}`,
