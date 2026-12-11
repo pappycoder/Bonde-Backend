@@ -224,6 +224,25 @@ export class ChatMedia {
         await this.credits.lock(tx, userId);
         if (!(await tx.chat.findFirst({ where: { id: chatId, userId } })))
           throw new NotFoundException('Chat not found');
+        // A deleted conversation cannot complete its assistant reply. Release
+        // its pending credits under the same owner lock used by completion.
+        const turns = await tx.aiChatTurn.findMany({
+          where: { userId, chatId, status: { in: ['RESERVED', 'RUNNING'] } },
+        });
+        for (const turn of turns) {
+          if (turn.grantId)
+            await this.credits.finish(
+              tx,
+              userId,
+              turn.grantId,
+              `${turn.id}:${turn.attempt}`,
+              false,
+            );
+          await tx.aiChatTurn.update({
+            where: { id: turn.id },
+            data: { status: 'FAILED', failureCode: 'CHAT_DELETED', leaseUntil: null },
+          });
+        }
         const files = await tx.chatFile.findMany({ where: { chatId } });
         for (let i = 0; i < files.length; i += 4)
           await Promise.all(files.slice(i, i + 4).map((file) => this.removeObject(file.path)));

@@ -149,8 +149,8 @@ export default (): AppConfig => ({
   nodeEnv: process.env.NODE_ENV ?? 'development',
   profileHub: {
     billingEnabled: true,
-    termsUrl: process.env.TERMS_URL || 'https://www.usebonde.com',
-    privacyUrl: process.env.PRIVACY_URL || 'https://www.usebonde.com',
+    termsUrl: process.env.TERMS_URL || 'https://www.usebonde.com/terms',
+    privacyUrl: process.env.PRIVACY_URL || 'https://www.usebonde.com/privacy',
     subscriptionTermsUrl: process.env.SUBSCRIPTION_TERMS_URL || 'https://www.usebonde.com',
   },
   port: Number(process.env.PORT ?? 3001),

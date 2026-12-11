@@ -199,6 +199,14 @@ describe('fixed queue and transcription defaults', () => {
 });
 
 describe('fixed billing default', () => {
+  it('links to the published terms and privacy pages when overrides are empty', () => {
+    vi.stubEnv('TERMS_URL', '');
+    vi.stubEnv('PRIVACY_URL', '');
+    expect(configuration().profileHub).toMatchObject({
+      termsUrl: 'https://www.usebonde.com/terms',
+      privacyUrl: 'https://www.usebonde.com/privacy',
+    });
+  });
   it('keeps billing enabled without an environment switch', () => {
     vi.stubEnv('PROFILE_BILLING_ENABLED', 'false');
     expect(configuration().profileHub.billingEnabled).toBe(true);
