@@ -49,22 +49,29 @@ export class FinanceEvents {
     processNow = false,
   ) {
     // Persist references only: provider payloads may contain identities, OTPs or sensitive card data.
-    const event = await this.prisma.financeInbox.upsert({
-      where: {
-        provider_reference: {
+    const reference = `${eventType}:${id}:${extra.deliveryId ?? extra.status ?? ''}:${extra.reversed ?? ''}`;
+    const where = { provider_reference: { provider, reference } };
+    const event = await this.prisma.financeInbox
+      .upsert({
+        where,
+        create: {
+          id: randomUUID(),
           provider,
-          reference: `${eventType}:${id}:${extra.deliveryId ?? extra.status ?? ''}:${extra.reversed ?? ''}`,
+          reference,
+          eventType,
+          payload: { id, ...extra },
         },
-      },
-      create: {
-        id: randomUUID(),
-        provider,
-        reference: `${eventType}:${id}:${extra.deliveryId ?? extra.status ?? ''}:${extra.reversed ?? ''}`,
-        eventType,
-        payload: { id, ...extra },
-      },
-      update: {},
-    });
+        update: {},
+      })
+      .catch(async (error: unknown) => {
+        // Prisma composite-key upserts can race during insert. Use the exact
+        // winning delivery record; ledger posting keeps its own idempotency.
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+          const winner = await this.prisma.financeInbox.findUnique({ where });
+          if (winner) return winner;
+        }
+        throw error;
+      });
     // Await work inside the callback request; never rely on work continuing
     // after a serverless response. Keep the inbox for interruption recovery.
     if (processNow && ['RECEIVED', 'RETRY'].includes(event.status)) {
