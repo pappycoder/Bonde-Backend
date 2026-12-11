@@ -35,9 +35,11 @@ function makeRequest(): AuthTestRequest {
 
 describe('SupabaseAuthGuard', () => {
   let jwks: { verify: (t: string) => Promise<AuthPrincipal> };
+  const sessions = { isRevoked: vi.fn<(id: string | null) => Promise<boolean>>() };
   let getMetadata: ReturnType<typeof vi.fn<(key: string) => unknown>>;
 
   beforeEach(() => {
+    sessions.isRevoked.mockReset().mockResolvedValue(false);
     getMetadata = vi.fn<(key: string) => unknown>();
     jwks = { verify: vi.fn(async () => ({ ...principal })) } as never;
   });
@@ -46,6 +48,7 @@ describe('SupabaseAuthGuard', () => {
     return new SupabaseAuthGuard(
       { getAllAndOverride: (key: string) => getMetadata(key) } as never,
       jwks as never,
+      sessions as never,
     );
   }
 
@@ -81,6 +84,27 @@ describe('SupabaseAuthGuard', () => {
 
     await expect(makeGuard().canActivate(makeContext(request))).resolves.toBe(true);
     expect(request.user).toEqual(principal);
+  });
+
+  it('rejects a revoked session without attaching the principal', async () => {
+    sessions.isRevoked.mockResolvedValue(true);
+    const request = makeRequest();
+    request.headers.authorization = 'Bearer tok';
+    await expect(makeGuard().canActivate(makeContext(request))).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+    expect(request.user).toBeUndefined();
+    expect(sessions.isRevoked).toHaveBeenCalledWith(principal.sessionId);
+  });
+
+  it('fails closed when the session store is unavailable', async () => {
+    sessions.isRevoked.mockRejectedValue(new Error('session store unavailable'));
+    const request = makeRequest();
+    request.headers.authorization = 'Bearer tok';
+    await expect(makeGuard().canActivate(makeContext(request))).rejects.toThrow(
+      'session store unavailable',
+    );
+    expect(request.user).toBeUndefined();
   });
 
   it('surfaces verification failures as unauthorized', async () => {

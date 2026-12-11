@@ -64,8 +64,8 @@ A NestJS 12 (ESM) REST API serving both the Bonde admin dashboard and mobile app
   `DELETE /api/auth/sessions/:id` to revoke one, `POST /api/auth/logout` for the
   current one). `POST /api/auth/change-password` re-verifies the current password
   via a throw-away GoTrue grant (GoTrue has no password-check endpoint), then
-  revokes every *other* session and emails the user. A revoked device keeps its
-  access token until it expires but can never refresh again.
+  revokes every *other* session and emails the user. The global guard rejects revoked sessions on every protected request,
+  including unexpired access tokens, and refresh also rejects them.
 - **Second factor (TOTP)**: `two_factors` holds one row per profile
   (`secretEnc` AES-256-GCM under `encryption.mfaKey`, `recoveryHashes`
   SHA-256 digests, `enabledAt`, `lastUsedStep`). Routes: `GET /api/auth/2fa`,

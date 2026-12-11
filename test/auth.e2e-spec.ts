@@ -497,6 +497,23 @@ describe('Auth endpoints (e2e)', () => {
       expect(res.body.sessions.filter((s: { current: boolean }) => !s.current)).toHaveLength(1);
     });
 
+    it('immediately denies protected requests from a revoked device while preserving the current device', async () => {
+      const userId = await signInNewUser();
+      await seedSession(userId, 'current-session');
+      const otherId = await seedSession(userId, 'other-session');
+
+      await ctx.http.delete(`/auth/sessions/${otherId}`).expect(200);
+      await ctx.http.get('/auth/me').expect(200);
+
+      // JWKS still accepts this unexpired JWT; the application session must not.
+      ctx.setPrincipal({ userId, email: EMAIL, sessionId: 'other-session' });
+      await ctx.http.get('/auth/me').expect(401);
+      await ctx.http.get('/wallet').expect(401);
+
+      ctx.setPrincipal({ userId, email: EMAIL, sessionId: 'current-session' });
+      await ctx.http.get('/auth/me').expect(200);
+    });
+
     it("revokes a session, hides it from the list, and 404s another user's", async () => {
       const userId = await signInNewUser();
       await seedSession(userId, 'current-session');
