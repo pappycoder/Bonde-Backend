@@ -233,6 +233,33 @@ describe('Flutterwave banking and Sudo issuing financial boundaries', () => {
     expect(call).not.toHaveBeenCalled();
     expect(await wallet()).toBe('0.00');
   });
+  it('verifies flat legacy bank-transfer notifications and deduplicates modern retries', async () => {
+    await ready();
+    const payload = JSON.stringify({
+      'event.type': 'BANK_TRANSFER_TRANSACTION',
+      id: 9001,
+      txRef: `bonde-wallet-${SEED_USER_ID}`,
+      amount: 999999,
+      status: 'successful',
+    });
+    await ctx.raw
+      .post('/finance/webhooks/flutterwave')
+      .set('Content-Type', 'application/json')
+      .set(
+        'flutterwave-signature',
+        createHmac('sha256', signingKey).update(payload).digest('base64'),
+      )
+      .send(payload)
+      .expect(200);
+    await webhook('charge.completed', { id: 9001, tx_ref: `bonde-wallet-${SEED_USER_ID}` }).expect(
+      200,
+    );
+    expect(await wallet()).toBe('10000.00');
+    expect(call).toHaveBeenCalledWith('/transactions/9001/verify');
+    expect(
+      await ctx.prisma.financeJournal.count({ where: { reference: 'flutterwave:deposit:9001' } }),
+    ).toBe(1);
+  });
   it('credits concurrent duplicate deposits once with balanced fee accounting', async () => {
     await ready();
     await Promise.all(
