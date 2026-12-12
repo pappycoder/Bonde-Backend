@@ -7,6 +7,8 @@ import Joi from 'joi';
  * malformed, so misconfiguration never silently reaches a request handler.
  */
 export const envValidationSchema = Joi.object({
+  BONDE_KPI_SHOW_AI_USAGE: Joi.boolean().default(false),
+  BONDE_KPI_SHOW_FINANCIAL_EFFICIENCY: Joi.boolean().default(false),
   FINANCE_ENABLED: Joi.forbidden().description('Renamed to BONDE_PAYMENTS_ENABLED'),
   FINANCE_ENVIRONMENT: Joi.forbidden().description('Renamed to BONDE_PAYMENTS_ENVIRONMENT'),
   FINANCE_FEES_VERIFIED: Joi.forbidden().description('Renamed to BONDE_PAYMENTS_FEES_VERIFIED'),

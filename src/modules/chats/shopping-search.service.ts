@@ -35,6 +35,7 @@ interface CachedSearch {
   ids: string[];
 }
 export interface ShoppingSearchOptions {
+  taskId?: string;
   refresh?: boolean;
   signal?: AbortSignal;
   /** Called immediately before a real provider request, including failed attempts. */
@@ -263,6 +264,7 @@ export class ShoppingSearch {
       () => {
         partialFailure = true;
       },
+      options.taskId,
     )
       .then(async (results) => {
         await this.cache.set(
@@ -369,6 +371,7 @@ export class ShoppingSearch {
     braveKey: string,
     onProviderRequest?: () => void,
     onMerchantFailure?: () => void,
+    taskId?: string,
   ): Promise<ShoppingDiscoveryDto[]> {
     // Search each merchant so one site's category pages cannot crowd out
     // another merchant's individual products. Interleave their ranked results.
@@ -394,7 +397,12 @@ export class ShoppingSearch {
           signal: AbortSignal.timeout(15_000),
         };
         const response = this.meter
-          ? await this.meter.fetch('BRAVE', { userId, chatId, model: 'brave-search' }, url, request)
+          ? await this.meter.fetch(
+              'BRAVE',
+              { userId, chatId, model: 'brave-search', taskId },
+              url,
+              request,
+            )
           : await fetch(url, request);
         if (!response.ok)
           throw new BadGatewayException('Product search is temporarily unavailable.');

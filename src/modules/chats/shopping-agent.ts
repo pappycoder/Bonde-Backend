@@ -214,7 +214,7 @@ export class ShoppingAgent extends ChatAgent {
         const response = this.meter
           ? await this.meter.fetch(
               'OPENAI',
-              { userId: input.userId, chatId: input.chatId, model: c.model },
+              { userId: input.userId, chatId: input.chatId, model: c.model, taskId: input.taskId },
               'https://api.openai.com/v1/responses',
               request,
             )
@@ -310,6 +310,7 @@ export class ShoppingAgent extends ChatAgent {
                 {
                   signal,
                   refresh: args.refresh,
+                  taskId: input.taskId,
                   onProviderRequest: () => {
                     searches++;
                   },
