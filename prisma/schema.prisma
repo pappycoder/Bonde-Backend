@@ -1467,6 +1467,7 @@ model ShoppingResult {
 }
 
 model ServiceQuote {
+  providerFee        Decimal        @default(0) @map("provider_fee") @db.Decimal(15, 2)
   provider           String
   environment        String
   providerCategoryId String?        @map("provider_category_id")
@@ -1492,6 +1493,7 @@ model ServiceQuote {
 }
 
 model ServiceOrder {
+  rechargeToken         String?           @map("recharge_token") @db.VarChar(256)
   provider              String
   id                    String            @id @db.Uuid
   userId                String            @map("user_id") @db.Uuid

@@ -221,3 +221,82 @@ free sandbox generation nor live SMS delivery is certified until observed.
 
 References: https://developer.flutterwave.com/docs/otp and
 https://developer.flutterwave.com/api/otps/create-otp .
+
+## Bill payments from AI chat
+
+Flutterwave bill payments use the same server credential as the banking API, but
+are enabled in AI chat by default, without an additional environment switch.
+Merchant access and server IP allowlisting must be valid for provider calls to
+succeed; provider errors fail closed before any quote or wallet reservation. Catalog reads do not require
+a wallet/card business-use approval flag. Purchases additionally require the
+existing enabled payments, verified fees and verified liquidity configuration,
+and the database installation marker must match the provider environment.
+
+The assistant discovers Nigerian AIRTIME, MOBILEDATA, CABLEBILLS, INTSERVICE,
+UTILITYBILLS and TAX billers from `/top-bill-categories` and
+`/bills/{category}/billers`. It uses only returned `flw:<category>:<biller_code>`
+identifiers. `/billers/{biller_code}/items` supplies package prices, item codes,
+beneficiary labels and provider fees. Fixed-price packages cannot be overridden.
+For supported variable-amount items, the user supplies the amount; zero-priced
+mobile-data or cable packages are not offered as invented packages. Tax requests
+require the user's existing assessment/reference, not an AI tax calculation.
+
+The chat tools can prepare a five-minute quote, validate its beneficiary and read
+owned orders. They cannot pay, create a passcode proof, choose a passcode or approve
+an order. The mobile review displays recipient, verified account name where
+applicable, amount, fees and total. Approval uses the existing exact-quote proof
+and single-use passcode flow. Every repeated purchase requires another quote and
+approval. AI credits are separate from wallet money. Reminders never authorize
+payments.
+
+The customer pays the explicitly quoted provider fee; Bonde's added service fee
+remains zero. The provider fee is stored separately and is sent to the provider
+settlement ledger account, not booked as Bonde fee revenue. Available provider
+NGN funds must cover amount plus provider fee before customer funds are reserved.
+Price, provider fee, native item and beneficiary are checked again before approval
+and submission. A terminal provider rejection releases the entire reservation.
+
+Orders reserve wallet funds once and are submitted by the existing durable
+`services` queue. Native Flutterwave transaction references from accepted POSTs
+are stored for independent `/bills/{reference}?verbose=1` queries. A timeout or
+lost POST result is never followed by another POST: recovery queries the original
+identity. Receipt reference, amount, recipient, NGN/country, fee and any supplied
+native bill/item identity must match. An HTTP 200 or outer `status: success` only
+means a status lookup succeeded; an explicit terminal delivery state is required.
+Missing/ambiguous status and mismatched evidence keep the order pending and funds
+reserved. Operator/provider investigation may be required if a lost response
+cannot be recovered by custom reference. Do not reset or resubmit such orders.
+
+Prepaid electricity tokens are shown only on owned successful receipts, never in
+chat prompts, logs or the pending-order screen. Existing service receipts and
+legacy provider labels are retained. The additive migration adds quote
+`provider_fee` and order `recharge_token`; deploy it before the backend update.
+
+### Test evidence and account access
+
+On 12 December 2026 the read-only Bonde sandbox request to
+`/top-bill-categories?country=NG` returned HTTP 400 with an IP-whitelisting
+requirement. No purchase, fund movement or recipient submission was performed.
+Stable backend outbound IPs must be approved/allowlisted in Flutterwave before
+provider-backed bills can be used. A hosted serverless deployment may require configured
+static egress. Do not allowlist arbitrary addresses to bypass this requirement.
+
+Local tests use the real protocol adapter with mocked Flutterwave responses plus
+Docker-backed wallet/quote/order tests. They prove application behavior, not
+merchant API access, actual bill delivery or real fees. Once access is available,
+verify catalogs, bill-item/beneficiary validation, available NGN balance, explicit
+verbose terminal status, custom-reference recovery and prepaid token fields with
+supported sandbox fixtures. Test phone airtime/data fulfillment only with provider
+sandbox fixtures. Existing sandbox-only authorization does not authorize a real
+recharge, tax payment or utility payment.
+
+Official contracts:
+- https://developer.flutterwave.com/docs/bill-payments
+- https://developer.flutterwave.com/api/bills/get-biller-information
+- https://developer.flutterwave.com/api/bills/get-bill-information
+- https://developer.flutterwave.com/api/bills/validate-customer-details
+- https://developer.flutterwave.com/api/bills/create-a-bill-payment
+- https://developer.flutterwave.com/api/bills/get-status-of-a-bill-payment
+
+Run `pnpm test:bill-payments` for the repeatable local protocol, AI quote and
+Docker-backed purchase regressions. It never sends a real recharge or bill payment.

@@ -486,4 +486,96 @@ describe('bounded shopping agent', () => {
     ])
       expect(officialShoppingUrl(url, ['shop.example'])).toBeNull();
   });
+  it('prepares a user-confirmed variable bill quote in chat without any payment tool', async () => {
+    const { agent, services } = setup();
+    const q = {
+      id: '55555555-5555-4555-8555-555555555555',
+      serviceId: 'flw:AIRTIME:BIL099',
+      variationCode: 'AT099',
+      name: 'MTN airtime',
+      beneficiary: '08000000003',
+      beneficiaryName: '08000000003',
+      phone: '08000000003',
+      amount: '1000.00',
+      providerFee: '25.00',
+      fee: '25.00',
+      total: '1025.00',
+      currency: 'NGN',
+      expiresAt: new Date(Date.now() + 300000).toISOString(),
+      autoRenew: false,
+    };
+    services.quote.mockResolvedValue(q);
+    const replies = [
+      response([
+        call('prepare_service_quote', {
+          serviceId: q.serviceId,
+          variationCode: q.variationCode,
+          beneficiary: q.beneficiary,
+          phone: q.phone,
+          amount: '1000.00',
+        }),
+      ]),
+      response([
+        call('finish_reply', {
+          disposition: 'SHOPPING',
+          text: 'Review the recipient and NGN 1,025 total, then approve in the app.',
+          resultIds: [],
+          quoteIds: [q.id],
+        }),
+      ]),
+    ];
+    const fetcher = vi.fn(async () => replies.shift()!);
+    vi.stubGlobal('fetch', fetcher);
+    const answer = await agent.reply({
+      ...input,
+      messages: [
+        {
+          role: 'USER',
+          content: 'Buy 1000 naira MTN airtime for 08000000003, use that as contact too',
+        },
+      ],
+    } as never);
+    expect(answer.serviceQuotes).toEqual([q]);
+    expect(services.quote).toHaveBeenCalledWith(
+      'owner',
+      expect.objectContaining({ amount: '1000.00', serviceId: q.serviceId }),
+      expect.any(AbortSignal),
+    );
+    const body = JSON.parse(
+      String((fetcher.mock.calls as unknown as Array<[string, { body: string }]>)[0]![1].body),
+    );
+    expect(body.tools.map((t: { name: string }) => t.name)).not.toContain('purchase_service');
+    expect(body.tools.map((t: { name: string }) => t.name)).not.toContain('execute');
+  });
+  it('keeps prepaid tokens out of the model context when reading a receipt', async () => {
+    const { agent, services } = setup();
+    services.order.mockResolvedValue({
+      id: 'order',
+      status: 'SUCCEEDED',
+      rechargeToken: 'SECRET-PREPAID-TOKEN',
+      quote: { name: 'Electricity', total: '1000.00' },
+    });
+    const replies = [
+      response([call('read_order', { orderId: 'order' })]),
+      response([
+        call('finish_reply', {
+          disposition: 'STATUS',
+          text: 'Payment succeeded. Open your receipt to view the token.',
+          resultIds: [],
+          quoteIds: [],
+        }),
+      ]),
+    ];
+    const requests: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url, options) => {
+        requests.push(String(options.body));
+        return replies.shift()!;
+      }),
+    );
+    await agent.reply(input as never);
+    expect(requests.join('')).not.toContain('SECRET-PREPAID-TOKEN');
+    expect(requests.join('')).toContain('SUCCEEDED');
+  });
 });

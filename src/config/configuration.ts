@@ -114,8 +114,8 @@ export default (): AppConfig => ({
       .split(',')
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean),
-    // No service-vending supplier is configured after provider retirement.
-    servicesEnabled: false,
+    // Bill discovery and quoting are part of AI chat; provider and purchase checks fail closed.
+    servicesEnabled: true,
     serviceFee: '0.00',
   },
   finance: {

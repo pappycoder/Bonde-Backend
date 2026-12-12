@@ -177,6 +177,7 @@ export class ShoppingDiscoveryDto {
   @IsIn(['OFFICIAL_LINK']) checkout!: string;
 }
 export class ChatServiceQuoteDto {
+  @IsOptional() @IsString() providerFee?: string;
   @IsUUID('4') id!: string;
   @IsString() serviceId!: string;
   @IsString() variationCode!: string;

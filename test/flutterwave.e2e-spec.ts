@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigService } from '@nestjs/config';
 import { createHmac, randomUUID } from 'node:crypto';
+import { ServiceProviderClient } from '../src/modules/finance/service-provider.client.js';
 import { FlutterwaveClient } from '../src/modules/finance/flutterwave.client.js';
 import { SudoClient, ProviderError } from '../src/modules/finance/providers.js';
 import { FinanceCapabilities } from '../src/modules/finance/finance-capabilities.service.js';
@@ -454,11 +455,13 @@ describe('Flutterwave banking and Sudo issuing financial boundaries', () => {
       'PENDING',
     );
   });
-  it('retires the identity OTP endpoints and exposes an empty service catalog', async () => {
+  it('retires identity OTP endpoints while exposing the configured native bill catalog', async () => {
     await ctx.http.post('/finance/identity/bank/initiate').send({}).expect(404);
     await ctx.http.post('/finance/identity/bank/complete').send({}).expect(404);
+    const billers = [{ id: 'flw:AIRTIME:BIL099', name: 'MTN', category: 'AIRTIME' }];
+    vi.spyOn(ctx.app.get(ServiceProviderClient), 'catalog').mockResolvedValue(billers);
     const catalog = await ctx.http.get('/finance/services/catalog').expect(200);
-    expect(catalog.body).toEqual([]);
+    expect(catalog.body).toEqual(billers);
   });
   it('never displays a retired deposit account as a current funding destination', async () => {
     await ctx.prisma.financeCustomer.create({
