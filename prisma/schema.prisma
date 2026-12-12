@@ -194,6 +194,8 @@ model Profile {
   cardPlan                 String         @default("FREE") @map("card_plan") @db.VarChar(16)
   cardPlanExpiresAt        DateTime?      @map("card_plan_expires_at")
   preferences              Json           @default("{}")
+  isTestAccount            Boolean        @default(false) @map("is_test_account")
+  deletedAt                DateTime?      @map("deleted_at")
   billingCancelAtPeriodEnd Boolean        @default(false) @map("billing_cancel_at_period_end")
   createdAt                DateTime       @default(now()) @map("created_at")
   updatedAt                DateTime       @updatedAt @map("updated_at")
@@ -250,6 +252,7 @@ model Profile {
 
 /// Append-only observations of actual outbound provider requests. Never stores prompts or keys.
 model AiUsageEvent {
+  taskId            String?      @map("task_id") @db.Uuid
   id                String       @id @db.Uuid
   userId            String       @map("user_id") @db.Uuid
   chatId            String       @map("chat_id") @db.Uuid
@@ -1561,4 +1564,74 @@ model SupplierBalanceSnapshot {
 
   @@index([provider, environment, observedAt])
   @@map("supplier_balance_snapshots")
+}
+
+/// Append-only, PII-free source history. No FK: deletion must not erase reporting facts.
+model KpiSnapshot {
+  id         BigInt   @id @default(autoincrement())
+  entity     String
+  sourceId   String   @map("source_id")
+  userId     String   @map("user_id") @db.Uuid
+  occurredAt DateTime @default(dbgenerated("timezone('UTC'::text, now())")) @map("occurred_at") @db.Timestamp(3)
+  data       Json
+
+  @@index([entity, occurredAt])
+  @@index([entity, sourceId, occurredAt])
+  @@index([entity, sourceId, occurredAt(sort: Desc), id(sort: Desc)], map: "kpi_snapshot_latest")
+  @@map("kpi_snapshots")
+}
+
+model KpiCoverage {
+  id        String   @id
+  startedAt DateTime @default(dbgenerated("timezone('UTC'::text, now())")) @map("started_at") @db.Timestamp(3)
+
+  @@map("kpi_coverage")
+}
+
+model KpiFxRate {
+  id              String    @id @db.Uuid
+  currency        String    @db.VarChar(3)
+  date            String    @db.VarChar(10)
+  ngnPerUnit      Decimal   @map("ngn_per_unit") @db.Decimal(24, 10)
+  sourceReference String    @unique @map("source_reference")
+  createdBy       String    @map("created_by") @db.Uuid
+  createdAt       DateTime  @default(dbgenerated("timezone('UTC'::text, now())")) @map("created_at")
+  costs           KpiCost[]
+
+  @@unique([currency, date])
+  @@map("kpi_fx_rates")
+}
+
+model KpiCostImport {
+  id              String    @id @db.Uuid
+  sourceReference String    @unique @map("source_reference")
+  fingerprint     String
+  category        String
+  coverageFrom    DateTime  @map("coverage_from") @db.Timestamp(3)
+  coverageTo      DateTime  @map("coverage_to") @db.Timestamp(3)
+  complete        Boolean   @default(false)
+  createdBy       String    @map("created_by") @db.Uuid
+  createdAt       DateTime  @default(dbgenerated("timezone('UTC'::text, now())")) @map("created_at")
+  costs           KpiCost[]
+
+  @@map("kpi_cost_imports")
+}
+
+model KpiCost {
+  id              String        @id @db.Uuid
+  importId        String        @map("import_id") @db.Uuid
+  sourceReference String        @unique @map("source_reference")
+  userId          String?       @map("user_id") @db.Uuid
+  taskId          String?       @map("task_id") @db.Uuid
+  usageEventId    String?       @unique @map("usage_event_id") @db.Uuid
+  amount          Decimal       @db.Decimal(24, 10)
+  currency        String        @db.VarChar(3)
+  fxRateId        String?       @map("fx_rate_id") @db.Uuid
+  amountNgn       Decimal       @map("amount_ngn") @db.Decimal(24, 10)
+  occurredAt      DateTime      @map("occurred_at") @db.Timestamp(3)
+  batch           KpiCostImport @relation(fields: [importId], references: [id], onDelete: Restrict)
+  fxRate          KpiFxRate?    @relation(fields: [fxRateId], references: [id], onDelete: Restrict)
+
+  @@index([occurredAt, userId])
+  @@map("kpi_costs")
 }

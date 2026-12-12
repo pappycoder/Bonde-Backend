@@ -36,6 +36,10 @@ export const SEED_TICKET_MESSAGE_ID = '20202020-2020-4202-8202-202020202020';
 type AnyPrisma = PrismaService | PrismaClient;
 
 const PHYSICAL_TABLES = [
+  'kpi_costs',
+  'kpi_cost_imports',
+  'kpi_fx_rates',
+  'kpi_snapshots',
   'ai_usage_events',
   'ai_usage_rates',
   'ai_provider_accounts',

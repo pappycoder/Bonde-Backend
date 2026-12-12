@@ -11,6 +11,7 @@ import { queueGeneration, type QueueGeneration } from '../common/jobs/queue-gene
 export interface AppConfig {
   jobs: { mode: 'polling' | 'queue'; region: string; generation?: QueueGeneration };
   aiMonitoring: { enabled: boolean };
+  kpi: { showAiUsage: boolean; showFinancialEfficiency: boolean };
   shopping: {
     aiEnabled: boolean;
     openaiKey: string;
@@ -102,6 +103,10 @@ export default (): AppConfig => ({
     generation: queueGeneration(process.env),
   },
   aiMonitoring: { enabled: true },
+  kpi: {
+    showAiUsage: process.env.BONDE_KPI_SHOW_AI_USAGE === 'true',
+    showFinancialEfficiency: process.env.BONDE_KPI_SHOW_FINANCIAL_EFFICIENCY === 'true',
+  },
   shopping: {
     aiEnabled: true,
     openaiKey: process.env.OPENAI_API_KEY ?? '',

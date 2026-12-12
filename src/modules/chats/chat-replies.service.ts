@@ -61,6 +61,7 @@ export class ChatRepliesService {
       const signal = AbortSignal.timeout(60_000);
       const result = await shoppingDeadline(
         this.agent.reply({
+          taskId: turn.id,
           delivery,
           signal,
           userId,

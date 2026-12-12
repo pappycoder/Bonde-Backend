@@ -10,6 +10,7 @@ export abstract class ChatAgent {
   abstract reply(input: {
     delivery: DeliveryContext;
     signal?: AbortSignal;
+    taskId?: string;
     userId: string;
     chatId: string;
     messages: Array<{

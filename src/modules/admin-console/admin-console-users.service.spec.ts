@@ -326,3 +326,46 @@ describe('AdminConsoleUsersService.suspend / restore', () => {
     expect(audit.record).not.toHaveBeenCalled();
   });
 });
+
+describe('admin user plan presentation', () => {
+  it.each([
+    { name: 'Free', cardPlan: 'FREE', cardPlanExpiresAt: null, expected: 'FREE' },
+    {
+      name: 'active Premium',
+      cardPlan: 'PREMIUM',
+      cardPlanExpiresAt: new Date('2999-01-01T00:00:00Z'),
+      expected: 'PREMIUM',
+    },
+    {
+      name: 'expired Premium',
+      cardPlan: 'PREMIUM',
+      cardPlanExpiresAt: new Date('2000-01-01T00:00:00Z'),
+      expected: 'FREE',
+    },
+    {
+      name: 'Premium without expiry',
+      cardPlan: 'PREMIUM',
+      cardPlanExpiresAt: null,
+      expected: 'PREMIUM',
+    },
+    {
+      name: 'cancelled but paid-through Premium',
+      cardPlan: 'PREMIUM',
+      cardPlanExpiresAt: new Date('2999-01-01T00:00:00Z'),
+      expected: 'PREMIUM',
+      billingCancelAtPeriodEnd: true,
+    },
+  ])('shows $name consistently in the user table and details', async ({ expected, ...state }) => {
+    const { service, profile } = makeService();
+    const row = profileRow(state);
+    profile.findMany.mockResolvedValue([row]);
+    profile.findUnique.mockResolvedValue(row);
+    const list = await service.list();
+    const detail = await service.get(USER_ID);
+    expect(list.items[0].plan).toBe(expected);
+    expect(detail.plan).toBe(expected);
+    const expiry = expected === 'PREMIUM' ? (state.cardPlanExpiresAt?.toISOString() ?? null) : null;
+    expect(list.items[0].planExpiresAt).toBe(expiry);
+    expect(detail.planExpiresAt).toBe(expiry);
+  });
+});

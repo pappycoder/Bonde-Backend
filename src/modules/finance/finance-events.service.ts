@@ -428,6 +428,7 @@ export class FinanceEvents {
           card.currency,
           reference,
           card.id,
+          { authorizationId: auth.id },
         );
         if (!refund) {
           await tx.financeCapture.create({
