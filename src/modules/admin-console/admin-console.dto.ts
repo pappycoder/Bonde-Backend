@@ -168,6 +168,15 @@ class AdminUserViewDto {
   @ApiProperty({ enum: ['active', 'pending', 'suspended'] })
   status: 'active' | 'pending' | 'suspended';
 
+  @ApiProperty({
+    enum: ['FREE', 'PREMIUM'],
+    description: 'Current entitlement after applying expiry',
+  })
+  plan: 'FREE' | 'PREMIUM';
+
+  @ApiProperty({ nullable: true, type: String, format: 'date-time' })
+  planExpiresAt: string | null;
+
   @ApiProperty({ example: '2500.00' })
   balance: string;
 

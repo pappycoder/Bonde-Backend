@@ -1,3 +1,4 @@
+import { KpiModule } from './modules/kpi/kpi.module.js';
 import { Module } from '@nestjs/common';
 import { AiMonitoringModule } from './modules/ai-monitoring/ai-monitoring.module.js';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -139,6 +140,9 @@ import { PrismaModule } from './prisma/prisma.module.js';
     NotificationsModule,
     AuditLogModule,
     ActivityModule,
+    // Literal /admin/finance routes must precede the generic /admin/:resource routes.
+    FinanceModule,
+    KpiModule,
     AdminConsoleModule,
     CrudModule,
     AccountsModule,
@@ -151,7 +155,6 @@ import { PrismaModule } from './prisma/prisma.module.js';
     KycModule,
     PasscodeModule,
     FundingModule,
-    FinanceModule,
     CommonModule,
   ],
   controllers: [AppController, QueueJobsController],

@@ -57,6 +57,8 @@ export interface AdminUserView {
   phoneVerified: boolean;
   onboardingCompleted: boolean;
   status: AdminUserStatus;
+  plan: 'FREE' | 'PREMIUM';
+  planExpiresAt: string | null;
   balance: string;
   currency: string;
   accountNumber: string | null;
@@ -255,6 +257,9 @@ export class AdminConsoleUsersService {
 
   private toView(profile: UserRow): AdminUserView {
     const account = profile.accounts[0];
+    const premium =
+      profile.cardPlan === 'PREMIUM' &&
+      (profile.cardPlanExpiresAt == null || profile.cardPlanExpiresAt > new Date());
     return {
       id: profile.id,
       fullName: profile.fullName,
@@ -265,6 +270,8 @@ export class AdminConsoleUsersService {
       phoneVerified: profile.phoneVerified,
       onboardingCompleted: profile.onboardingCompletedAt !== null,
       status: this.deriveStatus(profile),
+      plan: premium ? 'PREMIUM' : 'FREE',
+      planExpiresAt: premium ? (profile.cardPlanExpiresAt?.toISOString() ?? null) : null,
       balance: money(
         profile.financeAccounts.find((entry) => entry.key === `wallet:${profile.id}:NGN`)
           ?.balance ?? 0,

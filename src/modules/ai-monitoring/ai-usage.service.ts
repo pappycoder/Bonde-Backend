@@ -17,7 +17,7 @@ export class AiUsageService {
 
   async fetch(
     provider: AiProvider,
-    context: { userId: string; chatId: string; model: string },
+    context: { userId: string; chatId: string; model: string; taskId?: string },
     url: string | URL,
     init: RequestInit,
   ) {
