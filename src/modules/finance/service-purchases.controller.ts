@@ -28,7 +28,7 @@ import { ServicePurchases } from './service-purchases.service.js';
 export class ServicePurchasesController {
   constructor(private readonly services: ServicePurchases) {}
   @Get('catalog')
-  @ApiOperation({ summary: 'List supported cable and data services' })
+  @ApiOperation({ summary: 'List supported Nigerian billers' })
   catalog() {
     return this.services.catalog();
   }
@@ -41,7 +41,7 @@ export class ServicePurchasesController {
   @StrictThrottle()
   @ApiOperation({ summary: 'Verify a service beneficiary without purchasing' })
   verify(@Body() dto: ServiceVerifyDto) {
-    return this.services.verify(dto.serviceId, dto.beneficiary);
+    return this.services.verify(dto.serviceId, dto.beneficiary, undefined, dto.variationCode);
   }
   @ApiCreatedResponse({ type: ServiceQuoteViewDto })
   @Post('quotes')

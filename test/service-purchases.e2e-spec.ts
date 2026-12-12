@@ -297,4 +297,129 @@ describe('Authorized service purchases (e2e)', () => {
     ).toBe(1);
     expect((await service.renewalQuote(SEED_USER_ID, order.id)).id).not.toBe(order.quote.id);
   });
+  it('quotes a user-entered bill amount with provider fees and settles fees to the supplier', async () => {
+    const original = plans.getMockImplementation()!;
+    const variable = async () => [
+      {
+        serviceId: 'flw:AIRTIME:BIL099',
+        code: 'AT099',
+        name: 'MTN airtime',
+        amount: '0.00',
+        currency: 'NGN',
+        providerCategoryId: 'BIL099',
+        providerPlanCode: 'AT099',
+        amountRequired: true,
+        providerFee: '25.00',
+      },
+    ];
+    plans.mockImplementation(variable as never);
+    try {
+      const q = await service.quote(SEED_USER_ID, {
+        serviceId: 'flw:AIRTIME:BIL099',
+        variationCode: 'AT099',
+        beneficiary: '08000000003',
+        phone: '08000000003',
+        amount: '1000.00',
+      });
+      expect(q).toMatchObject({
+        amount: '1000.00',
+        providerFee: '25.00',
+        fee: '25.00',
+        total: '1025.00',
+      });
+      const proof = await service.proof(SEED_USER_ID, q.id, '1234');
+      const order = await service.execute(SEED_USER_ID, q.id, proof.proof, randomUUID());
+      expect(await available()).toBe('8975.00');
+      requery.mockResolvedValueOnce({
+        status: 'SUCCEEDED',
+        reference: (await ctx.prisma.serviceOrder.findUniqueOrThrow({ where: { id: order.id } }))
+          .providerReference,
+        amount: '1000.00',
+        providerFee: '25.00',
+        beneficiary: '08000000003',
+        categoryId: 'BIL099',
+        transactionId: 'receipt',
+        rechargeToken: '1234-5678-9012-3456',
+      } as never);
+      await service.run();
+      expect((await service.order(SEED_USER_ID, order.id)).rechargeToken).toBe(
+        '1234-5678-9012-3456',
+      );
+      expect(await available()).toBe('8975.00');
+      const settlement = await ctx.prisma.financeAccount.findUniqueOrThrow({
+        where: { key: 'system:service-test_supplier-sandbox-settlement:NGN' },
+      });
+      expect(settlement.balance.toFixed(2)).toBe('1025.00');
+      expect(
+        await ctx.prisma.financeAccount.count({ where: { key: 'system:service-fees:NGN' } }),
+      ).toBe(0);
+    } finally {
+      plans.mockImplementation(original);
+    }
+  });
+  it('rejects a fixed-price override, missing variable amount and changed provider fee before any debit', async () => {
+    await expect(
+      service.quote(SEED_USER_ID, {
+        serviceId: 'gotv',
+        variationCode: 'test-plan',
+        beneficiary: '1212121212',
+        phone: '08000000003',
+        amount: '1.00',
+      }),
+    ).rejects.toThrow('amount');
+    const original = plans.getMockImplementation()!;
+    plans.mockImplementation(
+      async () =>
+        [
+          {
+            serviceId: 'flw:AIRTIME:BIL099',
+            code: 'AT099',
+            name: 'Airtime',
+            amount: '0.00',
+            currency: 'NGN',
+            providerCategoryId: 'BIL099',
+            providerPlanCode: 'AT099',
+            amountRequired: true,
+            providerFee: '25.00',
+          },
+        ] as never,
+    );
+    try {
+      const args = {
+        serviceId: 'flw:AIRTIME:BIL099',
+        variationCode: 'AT099',
+        beneficiary: '08000000003',
+        phone: '08000000003',
+      };
+      await expect(service.quote(SEED_USER_ID, args)).rejects.toThrow('amount');
+      const q = await service.quote(SEED_USER_ID, { ...args, amount: '1000.00' });
+      plans.mockResolvedValueOnce([
+        {
+          serviceId: 'flw:AIRTIME:BIL099',
+          code: 'AT099',
+          name: 'Airtime',
+          amount: '0.00',
+          currency: 'NGN',
+          providerCategoryId: 'BIL099',
+          providerPlanCode: 'AT099',
+          amountRequired: true,
+          providerFee: '50.00',
+        },
+      ] as never);
+      await expect(service.proof(SEED_USER_ID, q.id, '1234')).rejects.toThrow('price has changed');
+      expect(await available()).toBe('10000.00');
+    } finally {
+      plans.mockImplementation(original);
+    }
+  });
+  it('refunds a definitive provider rejection once, including the disclosed provider fee', async () => {
+    const { ProviderError } = await import('../src/modules/finance/providers.js');
+    const { order } = await buy();
+    purchase.mockRejectedValueOnce(new ProviderError(true, 400));
+    await service.run();
+    await service.run();
+    expect((await service.order(SEED_USER_ID, order.id)).status).toBe('FAILED');
+    expect(await available()).toBe('10000.00');
+    expect(purchase).toHaveBeenCalledTimes(1);
+  });
 });

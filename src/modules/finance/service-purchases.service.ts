@@ -19,7 +19,13 @@ import { PasscodeService } from '../passcode/passcode.service.js';
 import { LedgerService, type Posting } from './ledger.service.js';
 import { fingerprint, holdKey, systemKey, walletKey } from './finance.types.js';
 import { ServiceQuoteDto } from './service-purchase.dto.js';
-import { ServiceProviderClient, isTv, type ServiceOutcome } from './service-provider.client.js';
+import {
+  ServiceProviderClient,
+  isPhoneService,
+  type ServiceOutcome,
+  type ServicePlan,
+} from './service-provider.client.js';
+import { ProviderError } from './providers.js';
 import { shouldRunBackgroundJobs } from '../../common/runtime.js';
 
 type OrderWithQuote = ServiceOrder & { quote: ServiceQuote };
@@ -36,7 +42,7 @@ export class ServicePurchases implements OnModuleInit, OnModuleDestroy {
     private readonly config: ConfigService<AppConfig, true>,
   ) {}
   onModuleInit() {
-    if (!shouldRunBackgroundJobs() || this.provider.name === 'UNAVAILABLE') return;
+    if (!shouldRunBackgroundJobs() || !this.config.get('shopping').servicesEnabled) return;
     this.timer = setInterval(() => void this.run().catch(() => undefined), 15_000);
     this.timer.unref();
   }
@@ -49,21 +55,47 @@ export class ServicePurchases implements OnModuleInit, OnModuleDestroy {
   }
   async plans(serviceId: string, signal?: AbortSignal) {
     return (await this.provider.plans(serviceId, signal)).map(
-      ({ serviceId: id, code, name, amount, currency }) => ({
+      ({
         serviceId: id,
         code,
         name,
         amount,
         currency,
+        providerFee,
+        amountRequired,
+        beneficiaryLabel,
+      }) => ({
+        serviceId: id,
+        code,
+        name,
+        amount,
+        currency,
+        providerFee: providerFee ?? '0.00',
+        amountRequired: amountRequired ?? false,
+        beneficiaryLabel,
       }),
     );
   }
-  verify(serviceId: string, beneficiary: string, signal?: AbortSignal) {
-    if (!/^\d{6,20}$/.test(beneficiary))
-      throw new BadRequestException('Enter a valid service account or phone number.');
-    if (!isTv(serviceId) && !/^(?:0[789]\d{9}|234[789]\d{9})$/.test(beneficiary))
+  verify(serviceId: string, beneficiary: string, signal?: AbortSignal, variationCode?: string) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{2,49}$/.test(beneficiary))
+      throw new BadRequestException('Enter a valid beneficiary identifier.');
+    if (isPhoneService(serviceId) && !/^(?:0[789]\d{9}|234[789]\d{9})$/.test(beneficiary))
       throw new BadRequestException('Enter a Nigerian mobile number.');
-    return this.provider.verify(serviceId, beneficiary, signal);
+    return this.provider.verify(serviceId, beneficiary, signal, variationCode);
+  }
+  private planAmount(plan: ServicePlan, requested?: string): Prisma.Decimal {
+    const amount = new Prisma.Decimal(plan.amountRequired ? (requested ?? '0') : plan.amount);
+    if (
+      !amount.isFinite() ||
+      amount.lte(0) ||
+      amount.gt('999999999.99') ||
+      amount.decimalPlaces() > 2 ||
+      (!plan.amountRequired && requested !== undefined && !amount.equals(requested))
+    )
+      throw new BadRequestException(
+        'Enter a valid amount or choose a current fixed-price package.',
+      );
+    return amount;
   }
 
   async quote(userId: string, input: ServiceQuoteDto, signal?: AbortSignal) {
@@ -74,9 +106,11 @@ export class ServicePurchases implements OnModuleInit, OnModuleDestroy {
       (p) => p.code === dto.variationCode,
     );
     if (!plan) throw new BadRequestException('Choose a current service plan.');
-    const verified = await this.verify(dto.serviceId, dto.beneficiary, signal);
-    const amount = new Prisma.Decimal(plan.amount);
-    const fee = new Prisma.Decimal(this.config.get('shopping', { infer: true }).serviceFee);
+    if (isPhoneService(dto.serviceId)) dto.beneficiary = dto.beneficiary.replace(/^\+/, '');
+    const verified = await this.verify(dto.serviceId, dto.beneficiary, signal, dto.variationCode);
+    const amount = this.planAmount(plan, dto.amount);
+    const providerFee = new Prisma.Decimal(plan.providerFee ?? '0.00');
+    const fee = providerFee.add(this.config.get('shopping', { infer: true }).serviceFee);
     const expiresAt = new Date(Date.now() + 300_000);
     const data = {
       userId,
@@ -91,6 +125,7 @@ export class ServicePurchases implements OnModuleInit, OnModuleDestroy {
       beneficiaryName: verified.name,
       phone: dto.phone,
       amount,
+      providerFee,
       fee,
       expiresAt,
     };
@@ -119,6 +154,7 @@ export class ServicePurchases implements OnModuleInit, OnModuleDestroy {
       phone: q.phone,
       amount: q.amount.toFixed(2),
       fee: q.fee.toFixed(2),
+      providerFee: q.providerFee.toFixed(2),
       total: q.amount.add(q.fee).toFixed(2),
       currency: 'NGN',
       expiresAt: q.expiresAt,
@@ -140,11 +176,18 @@ export class ServicePurchases implements OnModuleInit, OnModuleDestroy {
       !plan ||
       q.providerCategoryId !== plan.providerCategoryId ||
       q.providerPlanCode !== plan.providerPlanCode ||
-      !q.amount.equals(plan.amount) ||
-      !q.fee.equals(this.config.get('shopping', { infer: true }).serviceFee)
+      !q.amount.equals(
+        this.planAmount(plan, plan.amountRequired ? q.amount.toFixed(2) : undefined),
+      ) ||
+      !q.providerFee.equals(plan.providerFee ?? '0.00') ||
+      !q.fee.equals(
+        new Prisma.Decimal(plan.providerFee ?? '0.00').add(
+          this.config.get('shopping', { infer: true }).serviceFee,
+        ),
+      )
     )
       throw new ConflictException('The price has changed. Review a fresh quote.');
-    const verified = await this.verify(q.serviceId, q.beneficiary);
+    const verified = await this.verify(q.serviceId, q.beneficiary, undefined, q.variationCode);
     if (verified.name !== q.beneficiaryName)
       throw new ConflictException('Beneficiary details changed. Review a fresh quote.');
   }
@@ -184,7 +227,7 @@ export class ServicePurchases implements OnModuleInit, OnModuleDestroy {
     }
     const quote = await this.ownedQuote(userId, quoteId);
     await this.revalidate(quote);
-    if ((await this.observeSupplierBalance()).lt(quote.amount))
+    if ((await this.observeSupplierBalance()).lt(quote.amount.add(quote.providerFee)))
       throw new ServiceUnavailableException(
         'Service purchases are temporarily unavailable. No wallet funds were taken.',
       );
@@ -288,6 +331,7 @@ export class ServicePurchases implements OnModuleInit, OnModuleDestroy {
       status: order.status,
       quote: this.quoteView(order.quote),
       providerTransactionId: order.providerTransactionId,
+      rechargeToken: order.rechargeToken,
       confirmedAt: order.confirmedAt,
       createdAt: order.createdAt,
     };
@@ -323,6 +367,7 @@ export class ServicePurchases implements OnModuleInit, OnModuleDestroy {
       variationCode: q.variationCode,
       beneficiary: q.beneficiary,
       phone: q.phone,
+      amount: q.amount.toFixed(2),
     });
   }
 
@@ -395,7 +440,14 @@ export class ServicePurchases implements OnModuleInit, OnModuleDestroy {
       });
       for (const order of pending) {
         try {
-          await this.settle(order, await this.provider.requery(order.providerReference));
+          await this.settle(
+            order,
+            await this.provider.requery(
+              order.providerReference,
+              order.providerTransactionId,
+              order.quote,
+            ),
+          );
         } catch {
           /* Keep the hold until the provider gives a definitive status. */
         }
@@ -428,7 +480,11 @@ export class ServicePurchases implements OnModuleInit, OnModuleDestroy {
       },
       include: { quote: true },
     });
-    if (order) await this.settle(order, await this.provider.requery(reference));
+    if (order)
+      await this.settle(
+        order,
+        await this.provider.requery(reference, order.providerTransactionId, order.quote),
+      );
   }
 
   private async process(order: OrderWithQuote) {
@@ -461,15 +517,36 @@ export class ServicePurchases implements OnModuleInit, OnModuleDestroy {
         order.quote.environment !== order.environment ||
         plan.providerCategoryId !== order.quote.providerCategoryId ||
         plan.providerPlanCode !== order.quote.providerPlanCode ||
-        !order.quote.amount.equals(plan.amount)
+        !order.quote.amount.equals(
+          this.planAmount(plan, plan.amountRequired ? order.quote.amount.toFixed(2) : undefined),
+        ) ||
+        !order.quote.providerFee.equals(plan.providerFee ?? '0.00')
       ) {
         // Claimed locally but never submitted: this hold can safely be released.
         await this.settle(order, { status: 'FAILED', reference: order.providerReference }, true);
         return;
       }
-      await this.provider.purchase(order.providerReference, order.quote);
-      await this.settle(order, await this.provider.requery(order.providerReference));
-    } catch {
+      const accepted = await this.provider.purchase(order.providerReference, order.quote);
+      if (accepted?.transactionId) {
+        await this.prisma.serviceOrder.update({
+          where: { id: order.id },
+          data: { providerTransactionId: accepted.transactionId },
+        });
+        order.providerTransactionId = accepted.transactionId;
+      }
+      await this.settle(
+        order,
+        await this.provider.requery(
+          order.providerReference,
+          order.providerTransactionId,
+          order.quote,
+        ),
+      );
+    } catch (error) {
+      if (error instanceof ProviderError && error.definitive) {
+        await this.settle(order, { status: 'FAILED', reference: order.providerReference }, true);
+        return;
+      }
       await this.prisma.serviceOrder.updateMany({
         where: { id: order.id, status: 'PROCESSING' },
         data: { status: 'PENDING', leaseUntil: null },
@@ -486,7 +563,9 @@ export class ServicePurchases implements OnModuleInit, OnModuleDestroy {
         !order.quote.amount.equals(response.amount) ||
         response.beneficiary !== order.quote.beneficiary ||
         response.categoryId !== order.quote.providerCategoryId ||
-        !response.transactionId)
+        !response.transactionId ||
+        (this.provider.name === 'FLUTTERWAVE' &&
+          !order.quote.providerFee.equals(response.providerFee ?? '-1')))
     )
       outcome = 'PENDING';
     if (outcome === 'PENDING') {
@@ -526,14 +605,14 @@ export class ServicePurchases implements OnModuleInit, OnModuleDestroy {
           ),
           currency: 'NGN',
           kind: 'SERVICE_SETTLEMENT',
-          amount: order.quote.amount,
+          amount: order.quote.amount.add(order.quote.providerFee),
         });
-        if (order.quote.fee.gt(0))
+        if (order.quote.fee.sub(order.quote.providerFee).gt(0))
           lines.push({
             key: systemKey('service-fees', 'NGN'),
             currency: 'NGN',
             kind: 'FEES',
-            amount: order.quote.fee,
+            amount: order.quote.fee.sub(order.quote.providerFee),
           });
       }
       await this.ledger.post(
@@ -551,6 +630,7 @@ export class ServicePurchases implements OnModuleInit, OnModuleDestroy {
           status: outcome,
           leaseUntil: null,
           providerTransactionId,
+          rechargeToken: outcome === 'SUCCEEDED' ? (response.rechargeToken ?? null) : null,
           ...(outcome === 'SUCCEEDED' ? { confirmedAt: new Date() } : {}),
         },
       });
@@ -562,10 +642,7 @@ export class ServicePurchases implements OnModuleInit, OnModuleDestroy {
         data: {
           id: randomUUID(),
           userId: order.userId,
-          title:
-            outcome === 'SUCCEEDED'
-              ? 'Subscription purchase successful'
-              : 'Subscription purchase failed',
+          title: outcome === 'SUCCEEDED' ? 'Bill payment successful' : 'Bill payment failed',
           content:
             outcome === 'SUCCEEDED'
               ? `${order.quote.name} was delivered. Your receipt is available in activity.`
