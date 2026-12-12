@@ -532,3 +532,17 @@ src/
 ## Verification
 Run `pnpm check` before finishing. If e2e fails due to missing Supabase credentials, note the requirement rather than disabling the test.
 `pnpm test:e2e` requires Redis **and** local Postgres running (`docker compose up -d redis postgres`); e2e suites never use SaaS secrets (Redis throttling counters use the shared Docker Redis; DB suites use the local Postgres).
+
+## Flutterwave bill payments
+- `ServiceProviderClient` supplies only native Nigerian billers in the six supported
+  categories. Bill tools are enabled in code by default without a separate env
+  switch. Provider access must be valid and calls fail closed. Do not reinstate
+  retired supplier flags or fabricate a catalog.
+- AI tools prepare quotes only; user approval/passcode and wallet reservation stay
+  in `ServicePurchases`. Variable amounts require user input; fixed packages and
+  provider fees are revalidated. Provider fees belong to supplier settlement.
+- Accepted POSTs are not proof of delivery. Match independent verbose receipts;
+  unknown outcomes retain holds and never cause a second POST. A successful outer
+  lookup envelope without an explicit terminal delivery state remains pending.
+- Prepaid tokens are scoped to successful owned receipts. Never log recipients,
+  codes, provider payloads or secrets. All local e2e tests stay on Docker Postgres.

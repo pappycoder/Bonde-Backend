@@ -11,7 +11,7 @@ describe('simple shopping configuration', () => {
       model: 'gpt-6-luna',
       aiEnabled: true,
       braveEnabled: false,
-      servicesEnabled: false,
+      servicesEnabled: true,
     });
   });
   it('infers search from key and allowlist, independent of the retired switch', () => {
@@ -85,7 +85,7 @@ describe('provider and purpose-specific payment environment', () => {
       flutterwaveApproved: true,
       flutterwaveDepositFeeBearer: 'customer',
     });
-    expect(configuration().shopping).toMatchObject({ servicesEnabled: false, serviceFee: '0.00' });
+    expect(configuration().shopping).toMatchObject({ servicesEnabled: true, serviceFee: '0.00' });
   });
   it('refuses retired names at boot, even when unknown system environment variables are allowed', () => {
     for (const key of [

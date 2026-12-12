@@ -50,7 +50,8 @@
     "sandbox:onboard": "pnpm build && node scripts/sandbox-onboard.mjs",
     "sandbox:deposit": "pnpm build && node scripts/sandbox-deposit.mjs",
     "test:phone-verification": "node --test scripts/flutterwave-otp-sandbox.test.mjs && vitest run src/modules/otp && vitest run --config ./vitest.config.e2e.ts test/otp.e2e-spec.ts",
-    "test:phone-verification:sandbox": "node scripts/flutterwave-otp-sandbox.mjs"
+    "test:phone-verification:sandbox": "node scripts/flutterwave-otp-sandbox.mjs",
+    "test:bill-payments": "vitest run src/modules/finance/service-provider.client.spec.ts src/modules/chats/shopping-agent.spec.ts && vitest run --config ./vitest.config.e2e.ts test/service-purchases.e2e-spec.ts"
   },
   "dependencies": {
     "@nestjs/common": "^11.2.6",
