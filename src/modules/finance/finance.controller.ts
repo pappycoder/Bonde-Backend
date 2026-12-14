@@ -1,3 +1,4 @@
+import type { Response } from 'express';
 import { FinanceSettlementRecovery } from './finance-settlement-recovery.service.js';
 import { FlutterwaveClient } from './flutterwave.client.js';
 import { FlutterwaveBanking } from './flutterwave-banking.service.js';
@@ -9,6 +10,7 @@ import { cardAuthorizationEmail } from '../../common/mail/templates/card-authori
 import { Prisma } from '@prisma/client';
 import {
   Optional,
+  Res,
   Body,
   Query,
   Controller,
@@ -134,6 +136,23 @@ export class FinanceController {
   reconcileIdentity(@CurrentUser() p: AuthPrincipal) {
     this.capabilities.assertEnabled();
     return this.reconciliation.customer(p.userId);
+  }
+  @Get('identity/bank/return')
+  @Public()
+  bankReturn(@Res() response: Response) {
+    response.setHeader('Cache-Control', 'no-store');
+    response
+      .type('html')
+      .send(
+        '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Bonde bank verification</title><p>Return to Bonde to check your bank verification status. This page does not confirm verification or create a deposit account.</p>',
+      );
+  }
+  @Get('identity/bank/consent')
+  @StrictThrottle()
+  @Header('Cache-Control', 'no-store')
+  bankConsent(@CurrentUser() p: AuthPrincipal) {
+    if (!this.flutterwaveBanking) throw new ServiceUnavailableException();
+    return this.flutterwaveBanking.consent(p.userId);
   }
   @Post('identity/bank/flutterwave')
   @StrictThrottle()

@@ -181,6 +181,54 @@ describe('Flutterwave banking and Sudo issuing financial boundaries', () => {
       .expect(401);
     expect(await ctx.prisma.financeInbox.count()).toBe(0);
   });
+  it('provides a neutral public bank return page without granting verification', async () => {
+    const result = await ctx.raw.get('/finance/identity/bank/return?status=successful').expect(200);
+    expect(result.headers['content-type']).toContain('text/html');
+    expect(result.headers['cache-control']).toBe('no-store');
+    expect(result.text).toContain('check your bank verification status');
+    expect(await ctx.prisma.financeCustomer.count()).toBe(0);
+  });
+  it('isolates consent retrieval from other users', async () => {
+    const otherId = randomUUID();
+    await ctx.prisma.profile.create({
+      data: {
+        id: otherId,
+        email: 'other-bank-local@example.test',
+        fullName: 'Local fixture',
+        emailVerified: true,
+      },
+    });
+    await ctx.prisma.financeCustomer.create({
+      data: {
+        userId: otherId,
+        bankStatus: 'PROCESSING',
+        bankingProvider: 'flutterwave',
+        flutterwaveCustomerCode: 'other-provider-reference',
+        identityRef: 'other-attempt',
+      },
+    });
+    await ctx.prisma.kycVerification.create({
+      data: {
+        id: randomUUID(),
+        userId: otherId,
+        provider: 'flutterwave',
+        status: 'PENDING',
+        providerRef: { bankIdentityId: 'other-attempt', consentUrlEnc: 'never-visible' },
+      },
+    });
+    const result = await ctx.http.get('/finance/identity/bank/consent').expect(200);
+    expect(result.body).toEqual({ processing: false });
+  });
+  it('accepts concurrent setup only once', async () => {
+    const results = await Promise.all([
+      ctx.http.post('/finance/identity/bank/flutterwave').send(setup),
+      ctx.http.post('/finance/identity/bank/flutterwave').send(setup),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
+    expect(
+      call.mock.calls.filter((args: unknown[]) => args[0] === '/bvn/verifications'),
+    ).toHaveLength(1);
+  });
   it('requires authentication and explicit consent before provider calls', async () => {
     await ctx.raw.post('/finance/identity/bank/flutterwave').send(setup).expect(401);
     await ctx.http
@@ -188,6 +236,67 @@ describe('Flutterwave banking and Sudo issuing financial boundaries', () => {
       .send({ ...setup, consent: false })
       .expect(400);
     expect(call).not.toHaveBeenCalled();
+  });
+  it('restores retry after a definite initiation rejection without granting verification', async () => {
+    call.mockRejectedValueOnce(new ProviderError(true, 400));
+    await ctx.http.post('/finance/identity/bank/flutterwave').send(setup).expect(503);
+    const customer = await ctx.prisma.financeCustomer.findUniqueOrThrow({
+      where: { userId: SEED_USER_ID },
+    });
+    expect(customer.bankStatus).toBe('PENDING');
+    expect(customer.identityRef).toBeNull();
+    expect(customer.identityHash).toBeNull();
+    expect(
+      (await ctx.prisma.kycVerification.findUniqueOrThrow({ where: { userId: SEED_USER_ID } }))
+        .status,
+    ).toBe('PENDING');
+    await ctx.http.post('/finance/identity/bank/flutterwave').send(setup).expect(201);
+  });
+  it('requires review after an unknown initiation outcome and never sends another POST', async () => {
+    call.mockRejectedValueOnce(new ProviderError(false, 0));
+    await ctx.http.post('/finance/identity/bank/flutterwave').send(setup).expect(503);
+    expect(
+      (await ctx.prisma.financeCustomer.findUniqueOrThrow({ where: { userId: SEED_USER_ID } }))
+        .bankStatus,
+    ).toBe('REVIEW');
+    await ctx.http.post('/finance/identity/bank/flutterwave').send(setup).expect(409);
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+  it('retains consent encrypted for its owner and clears it after verified completion', async () => {
+    await ctx.raw.get('/finance/identity/bank/consent').expect(401);
+    const initial = await ctx.http
+      .post('/finance/identity/bank/flutterwave')
+      .send(setup)
+      .expect(201);
+    const consent = await ctx.http.get('/finance/identity/bank/consent').expect(200);
+    expect(consent.headers['cache-control']).toBe('no-store');
+    expect(consent.body.consentUrl).toBe(initial.body.consentUrl);
+    const kyc = await ctx.prisma.kycVerification.findUniqueOrThrow({
+      where: { userId: SEED_USER_ID },
+    });
+    expect(JSON.stringify(kyc)).not.toContain(initial.body.consentUrl);
+    expect((kyc.providerRef as Record<string, unknown>).consentUrlEnc).toMatch(/^enc::/);
+    consentComplete = true;
+    await ctx.http.post('/finance/identity/reconcile').send({}).expect(201);
+    const complete = await ctx.http.get('/finance/identity/bank/consent').expect(200);
+    expect(complete.body.consentUrl).toBeUndefined();
+    expect(
+      (await ctx.prisma.kycVerification.findUniqueOrThrow({ where: { userId: SEED_USER_ID } }))
+        .providerRef,
+    ).not.toHaveProperty('consentUrlEnc');
+  });
+  it.each([
+    'https://evil.example/consent',
+    'https://user@myflutterwave.com/consent',
+    'https://myflutterwave.com:8443/consent',
+    'http://myflutterwave.com/consent',
+  ])('never exposes an untrusted provider consent URL: %s', async (url) => {
+    call.mockResolvedValueOnce({ reference: 'unsafe', url });
+    await ctx.http.post('/finance/identity/bank/flutterwave').send(setup).expect(503);
+    const consent = await ctx.http.get('/finance/identity/bank/consent').expect(200);
+    expect(consent.body.consentUrl).toBeUndefined();
+    await ctx.http.post('/finance/identity/bank/flutterwave').send(setup).expect(409);
+    expect(call).toHaveBeenCalledTimes(1);
   });
   it('binds provider-approved identity to Sudo and stores no raw BVN', async () => {
     await ctx.http.post('/finance/identity/bank/flutterwave').send(setup).expect(201);
