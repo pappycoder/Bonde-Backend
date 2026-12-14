@@ -4,9 +4,11 @@ import {
   Injectable,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import { ConfigService } from '@nestjs/config';
 import { createHmac, randomUUID } from 'node:crypto';
 import type { AppConfig } from '../../config/configuration.js';
+import { encrypt, decrypt } from '../../common/crypto/aes-gcm.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { FlutterwaveBankSetupDto, type FinanceIdentityDto } from './finance.dto.js';
 import { FinanceCapabilities } from './finance-capabilities.service.js';
@@ -39,6 +41,37 @@ export class FlutterwaveBanking {
         profile.phone,
       ]),
     );
+  }
+  private consentUrl(value: unknown): string {
+    const url = new URL(string(value));
+    if (
+      url.protocol !== 'https:' ||
+      !(url.hostname === 'myflutterwave.com' || url.hostname.endsWith('.myflutterwave.com')) ||
+      url.username ||
+      url.password ||
+      url.port
+    )
+      throw new ProviderError(false, 502);
+    return url.href;
+  }
+  async consent(userId: string) {
+    const customer = await this.prisma.financeCustomer.findUnique({ where: { userId } });
+    if (customer?.bankStatus !== 'PROCESSING' || !customer.flutterwaveCustomerCode)
+      return { processing: false };
+    const kyc = await this.prisma.kycVerification.findUnique({ where: { userId } });
+    const ref = object(kyc?.providerRef);
+    if (
+      kyc?.provider !== 'flutterwave' ||
+      ref.bankIdentityId !== customer.identityRef ||
+      !ref.consentUrlEnc
+    )
+      return { processing: true };
+    return {
+      processing: true,
+      consentUrl: this.consentUrl(
+        decrypt(string(ref.consentUrlEnc), this.config.get('encryption').cardKey),
+      ),
+    };
   }
   async start(userId: string, dto: FlutterwaveBankSetupDto) {
     this.capabilities.assertBanking();
@@ -124,7 +157,8 @@ export class FlutterwaveBanking {
         },
       });
     });
-    const returnUrl = `${this.config.get('publicUrl', { infer: true }).replace(/\/$/, '')}/api/billing/checkout/return`;
+    const returnUrl = `${this.config.get('publicUrl', { infer: true }).replace(/\/$/, '')}/api/finance/identity/bank/return`;
+    let accepted = false;
     try {
       const consent = object(
         await this.client.call('/bvn/verifications', 'POST', {
@@ -134,32 +168,51 @@ export class FlutterwaveBanking {
           redirect_url: returnUrl,
         }),
       );
+      accepted = true;
       const reference = string(consent.reference);
       if (!reference) throw new ProviderError(false, 502);
-      await this.prisma.financeCustomer.update({
-        where: { userId },
-        data: { flutterwaveCustomerCode: reference },
+      const destination = consent.url ?? consent.redirect_url;
+      const consentUrl =
+        destination && destination !== returnUrl ? this.consentUrl(destination) : undefined;
+      await this.prisma.$transaction(async (tx) => {
+        const kyc = await tx.kycVerification.findUniqueOrThrow({ where: { userId } });
+        await tx.financeCustomer.update({
+          where: { userId },
+          data: { flutterwaveCustomerCode: reference },
+        });
+        if (consentUrl)
+          await tx.kycVerification.update({
+            where: { userId },
+            data: {
+              providerRef: {
+                ...object(kyc.providerRef),
+                consentUrlEnc: encrypt(consentUrl, this.config.get('encryption').cardKey),
+              },
+            },
+          });
       });
-      const consentUrl = consent.url ?? consent.redirect_url;
-      if (consentUrl && consentUrl !== returnUrl) {
-        const url = new URL(string(consentUrl));
-        if (
-          url.protocol !== 'https:' ||
-          !(url.hostname === 'myflutterwave.com' || url.hostname.endsWith('.myflutterwave.com')) ||
-          url.username ||
-          url.password ||
-          url.port
-        )
-          throw new ProviderError(false, 502);
-        return { processing: true, consentUrl: url.href };
-      }
+      if (consentUrl) return { processing: true, consentUrl };
       await this.reconcile(userId);
     } catch (error) {
-      // Even a rejected assignment may have created a customer. Never repeat an uncertain POST.
+      // Only a definite initiation rejection is safe to retry. An accepted or
+      // unknown request must never trigger another provisioning POST.
+      const retryable = !accepted && error instanceof ProviderError && error.definitive;
+      await this.prisma.financeCustomer.updateMany({
+        where: {
+          userId,
+          identityRef: attempt,
+          bankStatus: 'PROCESSING',
+          flutterwaveCustomerCode: null,
+          bankAccountId: null,
+        },
+        data: retryable
+          ? { bankStatus: 'PENDING', identityRef: null, identityHash: null }
+          : { bankStatus: 'REVIEW' },
+      });
       throw new ServiceUnavailableException(
-        error instanceof ProviderError && error.definitive
-          ? 'Flutterwave could not accept bank setup. Contact support to reconcile before restarting.'
-          : 'Bank setup is awaiting confirmation. Refresh its status before retrying.',
+        retryable
+          ? 'Flutterwave could not accept BVN verification. Check your details and try again. If this continues, contact support to check BVN consent access.'
+          : 'Bank setup is awaiting confirmation. Refresh its status or contact support before retrying.',
       );
     }
     return { processing: true };
@@ -220,7 +273,13 @@ export class FlutterwaveBanking {
     await this.prisma.$transaction(async (tx) => {
       await tx.kycVerification.update({
         where: { userId },
-        data: { status: 'VERIFIED', bvnVerifiedAt: new Date() },
+        data: {
+          status: 'VERIFIED',
+          bvnVerifiedAt: new Date(),
+          providerRef: Object.fromEntries(
+            Object.entries(object(kyc.providerRef)).filter(([key]) => key !== 'consentUrlEnc'),
+          ) as Prisma.InputJsonObject,
+        },
       });
       await tx.financeCustomer.update({
         where: { userId },
