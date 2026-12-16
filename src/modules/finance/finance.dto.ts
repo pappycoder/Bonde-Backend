@@ -22,6 +22,7 @@ export const commandKinds = [
   'MERCHANT_ENROLL',
   'MERCHANT_BIND',
   'THRESHOLDS',
+  'FUNDING_LIMIT',
   'ALLOCATE',
   'RETURN',
   'WITHDRAW',
@@ -33,6 +34,7 @@ export const commandKinds = [
   'DECLINE',
 ] as const;
 export class FinanceCommandDto {
+  @IsOptional() @Matches(/^\d{1,12}(\.\d{1,2})?$/) fundingLimit?: string;
   @IsOptional() @IsIn(cardBrands) brand?: CardBrand;
   @IsOptional() @IsIn(['FIRST_TIME', 'LARGE_AMOUNT']) thresholdType?: 'FIRST_TIME' | 'LARGE_AMOUNT';
   @IsOptional() @Matches(/^\d{1,12}(\.\d{1,2})?$/) thresholdValue?: string;
@@ -114,4 +116,14 @@ export class FinanceProofViewDto {
 export class FinanceDisplayViewDto {
   cardId!: string;
   token!: string;
+}
+
+export class CardFundingLimitViewDto {
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'NGN balance ceiling for each card; null means no user-set ceiling',
+  })
+  limit!: string | null;
+  currency!: string;
 }
