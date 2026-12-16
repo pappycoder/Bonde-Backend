@@ -43,6 +43,10 @@ export class FinanceService {
       throw new NotFoundException('Card not found');
     await this.passcodes.validate(userId, passcode);
   }
+  async fundingLimit(userId: string) {
+    const profile = await this.prisma.profile.findUniqueOrThrow({ where: { id: userId } });
+    return { limit: profile.cardFundingLimit?.toFixed(2) ?? null, currency: 'NGN' };
+  }
   async wallets(userId: string) {
     const rows = await this.prisma.financeAccount.findMany({ where: { userId } });
     return ['NGN', 'USD'].map((currency) => ({
@@ -108,6 +112,12 @@ export class FinanceService {
     amountOf(command.amount, true);
     amountOf(command.fee, true);
     this.capabilities.assertCurrency(command.currency);
+    if (command.kind === 'FUNDING_LIMIT') {
+      if (command.currency !== 'NGN' || command.fundingLimit === undefined)
+        throw new BadRequestException('An NGN card funding limit is required');
+      amountOf(command.fundingLimit, true);
+      if (command.cardId) throw new BadRequestException('The funding limit applies to all cards');
+    }
     const c = this.config.get('finance');
     const fee =
       command.kind === 'ISSUE'
@@ -249,6 +259,40 @@ export class FinanceService {
         fee = amountOf(command.fee, true);
       const operationId = randomUUID();
       let cardId = command.cardId;
+      if (command.kind === 'ISSUE' || command.kind === 'ALLOCATE') {
+        const profile = await tx.profile.findUniqueOrThrow({ where: { id: userId } });
+        if (profile.cardFundingLimit != null) {
+          const allocation =
+            command.kind === 'ALLOCATE'
+              ? await tx.financeAccount.findUnique({
+                  where: { key: cardKey(cardId!, command.currency), userId },
+                })
+              : null;
+          // Pending purchases still belong to this card until settled or released.
+          const authorizations =
+            command.kind === 'ALLOCATE'
+              ? await tx.financeAuthorization.findMany({
+                  where: {
+                    cardId,
+                    userId,
+                    currency: command.currency,
+                    status: { in: ['HELD', 'SETTLED'] },
+                  },
+                  select: { amount: true, settled: true, released: true },
+                })
+              : [];
+          const held = authorizations.reduce(
+            (sum, auth) =>
+              sum.add(Prisma.Decimal.max(0, auth.amount.sub(auth.settled).sub(auth.released))),
+            new Prisma.Decimal(0),
+          );
+          const balance = (allocation?.balance ?? new Prisma.Decimal(0)).add(held);
+          if (command.currency !== 'NGN' || balance.add(amount).gt(profile.cardFundingLimit))
+            throw new BadRequestException(
+              `This would exceed your card balance limit of NGN ${profile.cardFundingLimit.toFixed(2)}. Change it in Settings to add more.`,
+            );
+        }
+      }
       if (command.kind === 'ISSUE') {
         const customer = await tx.financeCustomer.findUnique({ where: { userId } });
         if (customer?.status !== 'READY' || !customer.sudoId)
@@ -463,6 +507,13 @@ export class FinanceService {
           false,
         );
       }
+      if (command.kind === 'FUNDING_LIMIT') {
+        await tx.profile.update({
+          where: { id: userId },
+          data: { cardFundingLimit: command.fundingLimit! },
+        });
+        status = 'SUCCEEDED';
+      }
       if (command.kind === 'THRESHOLDS') {
         await tx.transactionThreshold.upsert({
           where: { userId_thresholdType: { userId, thresholdType: command.thresholdType! } },
@@ -563,7 +614,12 @@ export class FinanceService {
           action: `finance.${command.kind.toLowerCase()}`,
           entityType: 'finance_operation',
           entityId: operationId,
-          metadata: { currency: command.currency, amount: command.amount, fee: command.fee },
+          metadata: {
+            currency: command.currency,
+            amount: command.amount,
+            fee: command.fee,
+            ...(command.kind === 'FUNDING_LIMIT' ? { fundingLimit: command.fundingLimit } : {}),
+          },
         },
       });
       if (['ALLOCATE', 'RETURN', 'WITHDRAW'].includes(command.kind)) {
@@ -601,9 +657,21 @@ export class FinanceService {
         data: {
           id: randomUUID(),
           userId,
-          type: command.kind === 'THRESHOLDS' ? 'SYSTEM' : cardId ? 'CARD' : 'TRANSACTION',
-          title: status === 'SUCCEEDED' ? 'Action completed' : 'Action processing',
-          content: `${command.kind.toLowerCase()} · ${amount.toFixed(2)} ${command.currency}`,
+          type: ['THRESHOLDS', 'FUNDING_LIMIT'].includes(command.kind)
+            ? 'SYSTEM'
+            : cardId
+              ? 'CARD'
+              : 'TRANSACTION',
+          title:
+            command.kind === 'FUNDING_LIMIT'
+              ? 'Card balance limit updated'
+              : status === 'SUCCEEDED'
+                ? 'Action completed'
+                : 'Action processing',
+          content:
+            command.kind === 'FUNDING_LIMIT'
+              ? `Maximum balance per card: NGN ${amountOf(command.fundingLimit!, true).toFixed(2)}`
+              : `${command.kind.toLowerCase()} · ${amount.toFixed(2)} ${command.currency}`,
           metadata: {
             action: 'finance.operation',
             entityType: 'finance_operation',
