@@ -74,9 +74,15 @@ export class FinanceExecuteDto {
 export class FinanceIdentityDto {
   @IsString() @MaxLength(100) firstName!: string;
   @IsString() @MaxLength(100) lastName!: string;
-  @Matches(/^\d{4}-\d{2}-\d{2}$/) dob!: string;
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: 'Use YYYY-MM-DD for your date of birth, for example 1990-01-31.',
+  })
+  dob!: string;
   @IsIn(['BVN', 'NIN']) identityType!: 'BVN' | 'NIN';
-  @Matches(/^\d{11}$/) identityNumber!: string;
+  @Matches(/^\d{11}$/, {
+    message: 'Your identity number must contain exactly 11 digits (BVN or NIN).',
+  })
+  identityNumber!: string;
   @IsString() @MaxLength(200) line1!: string;
   @IsString() @MaxLength(100) city!: string;
   @IsString() @MaxLength(100) state!: string;

@@ -229,6 +229,19 @@ describe('Flutterwave banking and Sudo issuing financial boundaries', () => {
       call.mock.calls.filter((args: unknown[]) => args[0] === '/bvn/verifications'),
     ).toHaveLength(1);
   });
+  it.each([
+    [{ dob: '31/01/1990' }, 'Use YYYY-MM-DD for your date of birth'],
+    [{ identityNumber: '12345678' }, 'Your identity number must contain exactly 11 digits'],
+  ])('explains invalid identity fields without regex jargon: %j', async (invalid, message) => {
+    const result = await ctx.http
+      .post('/finance/identity/bank/flutterwave')
+      .send({ ...setup, ...invalid })
+      .expect(400);
+    expect(JSON.stringify(result.body)).toContain(message);
+    expect(JSON.stringify(result.body)).not.toContain('regular expression');
+    expect(call).not.toHaveBeenCalled();
+    expect(await ctx.prisma.financeCustomer.count()).toBe(0);
+  });
   it('requires authentication and explicit consent before provider calls', async () => {
     await ctx.raw.post('/finance/identity/bank/flutterwave').send(setup).expect(401);
     await ctx.http

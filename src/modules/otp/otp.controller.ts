@@ -28,7 +28,7 @@ export class OtpController {
   @Post('send')
   @StrictThrottle()
   @HttpCode(HttpStatus.CREATED)
-  @ApiOperation({ summary: 'Send a 4-digit code to your own email or phone' })
+  @ApiOperation({ summary: 'Send a 4-digit email code or 6-digit phone code to your own contact' })
   @ApiCreatedResponse({ type: SendOtpResponseDto })
   @ApiErrorResponse()
   send(@CurrentUser() principal: AuthPrincipal, @Body() dto: SendOtpDto) {
