@@ -52,6 +52,7 @@ import { secretMatches } from './finance.types.js';
 import {
   FlutterwaveBankSetupDto,
   FinanceCommandDto,
+  CardFundingLimitViewDto,
   FinanceExecuteDto,
   FinanceIdentityDto,
   FinanceProofDto,
@@ -120,6 +121,14 @@ export class FinanceController {
   @ApiOperation({ summary: 'Live programme availability and confirmed fees' })
   capabilitiesView() {
     return this.capabilities.view();
+  }
+  @Get('card-funding-limit')
+  @ApiOperation({
+    summary: 'Your general NGN balance limit applied independently to each virtual card',
+  })
+  @ApiOkResponse({ type: CardFundingLimitViewDto })
+  fundingLimit(@CurrentUser() p: AuthPrincipal) {
+    return this.finance.fundingLimit(p.userId);
   }
   @Get('overview')
   @ApiOperation({ summary: 'Live wallets and banking onboarding status' })
