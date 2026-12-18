@@ -55,7 +55,13 @@ export class FinanceCapabilities {
     return {
       bankingProvider: 'flutterwave',
       bankSetup: 'BVN_BANK_ACCOUNT',
-      depositFeeBearer: c.flutterwaveDepositFeeBearer ?? 'business',
+      depositFeeBearer: 'customer',
+      depositPricing: {
+        bondeRate: '0.02',
+        flutterwaveRate: '0.02',
+        vatRate: '0.075',
+        quoteRequired: true,
+      },
       withdrawalFeeMode: 'FLUTTERWAVE_QUOTE',
       cardControlsVersion: 2,
       normalClosureSupported: false,
@@ -74,7 +80,7 @@ export class FinanceCapabilities {
         USD: {
           enabled: false,
           defaultBrand: defaultCardBrand.USD,
-          programmes: cardProgrammes(c, 'USD').map(({ brand, issueFee }) => ({ brand, issueFee })),
+          programmes: [],
           issueFee: c.usdIssueFee,
           reason: 'USD_PROGRAMME_VALIDATION_REQUIRED',
         },

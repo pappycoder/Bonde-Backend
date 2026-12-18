@@ -15,6 +15,7 @@ import { FinanceCapabilities } from './finance-capabilities.service.js';
 import { LedgerService } from './ledger.service.js';
 import { FlutterwaveClient, fromFlutterwaveAmount } from './flutterwave.client.js';
 import { object, string, ProviderError } from './providers.js';
+import { allocateDeposit, depositPricingVersion } from './deposit-pricing.js';
 import { walletKey, systemKey } from './finance.types.js';
 
 @Injectable()
@@ -325,17 +326,25 @@ export class FlutterwaveBanking {
       typeof paymentEmail === 'string' &&
       /^ravesb_[a-f0-9]+_[^@\s]+@[^@\s]+$/.test(paymentEmail);
     if (paymentEmail !== profile.email && !sandboxAlias) throw new ProviderError(true, 409);
+    if (!Number.isSafeInteger(d.id) || Number(d.id) <= 0) throw new ProviderError(false, 502);
+    const journalRef = `flutterwave:deposit:${d.id}`;
+    // A replay never reprices or debits an already credited historical deposit.
+    if (await this.prisma.financeJournal.findUnique({ where: { reference: journalRef } })) {
+      await this.reconcileCollectionFeeReceipt(c.userId, journalRef, d);
+      return;
+    }
     const gross = fromFlutterwaveAmount(d.amount),
       fees = fromFlutterwaveAmount(d.app_fee).add(fromFlutterwaveAmount(d.merchant_fee ?? 0));
     if (gross.lte(0) || fees.gt(gross)) throw new ProviderError(true, 409);
-    const net =
-      this.config.get('finance').flutterwaveDepositFeeBearer === 'customer'
-        ? gross.sub(fees)
-        : gross;
-    if (net.lte(0)) throw new ProviderError(true, 409);
-    // One immutable journal per provider transaction, irrespective of webhook delivery/reference duplication.
-    if (!Number.isSafeInteger(d.id) || Number(d.id) <= 0) throw new ProviderError(false, 502);
-    const journalRef = `flutterwave:deposit:${d.id}`;
+    // Only the independently verified receipt can determine cash received.
+    // Missing/ambiguous settlement evidence must be reconciled before giving value.
+    if (d.amount_settled === undefined || d.amount_settled === null)
+      throw new ProviderError(false, 502);
+    if (d.charged_amount !== undefined && !fromFlutterwaveAmount(d.charged_amount).equals(gross))
+      throw new ProviderError(false, 409);
+    const allocation = allocateDeposit(gross, fees, fromFlutterwaveAmount(d.amount_settled));
+    const net = allocation.walletCredit;
+    // The locked check below also deduplicates concurrent deliveries.
     await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM profiles WHERE id=${c.userId}::uuid FOR UPDATE`;
       if (await tx.financeJournal.findUnique({ where: { reference: journalRef } })) return;
@@ -344,7 +353,7 @@ export class FlutterwaveBanking {
           key: systemKey('flutterwave-clearing', 'NGN'),
           currency: 'NGN',
           kind: 'CLEARING',
-          amount: gross.sub(fees).negated(),
+          amount: allocation.settled.negated(),
         },
         {
           key: walletKey(c.userId, 'NGN'),
@@ -353,17 +362,46 @@ export class FlutterwaveBanking {
           kind: 'WALLET',
           amount: net,
         },
-        ...(net.equals(gross) && fees.gt(0)
+        {
+          key: systemKey('deposit-fees', 'NGN'),
+          currency: 'NGN',
+          kind: 'FEES',
+          amount: allocation.bondeFee,
+        },
+        ...(allocation.providerFeePayable.gt(0)
           ? [
               {
-                key: systemKey('flutterwave-collection-fees', 'NGN'),
+                key: systemKey('flutterwave-deposit-fee-payable', 'NGN'),
                 currency: 'NGN',
-                kind: 'EXPENSE',
-                amount: fees.negated(),
+                kind: 'LIABILITY',
+                amount: allocation.providerFeePayable,
               },
             ]
           : []),
       ]);
+      if (!gross.sub(allocation.settled).equals(allocation.providerFee)) {
+        await tx.financeInbox.upsert({
+          where: {
+            provider_reference: { provider: 'flutterwave', reference: `deposit-fee:${d.id}` },
+          },
+          create: {
+            id: randomUUID(),
+            provider: 'flutterwave',
+            reference: `deposit-fee:${d.id}`,
+            eventType: 'deposit.fee.reconciliation',
+            status: 'REVIEW',
+            errorCode: 'PROVIDER_FEE_RECONCILIATION_REQUIRED',
+            payload: {
+              transactionId: d.id as number,
+              userId: c.userId,
+              journalReference: journalRef,
+              reservedFee: allocation.providerFeePayable.toFixed(2),
+              verifiedSettlement: allocation.settled.toFixed(2),
+            },
+          },
+          update: {},
+        });
+      }
       const account = await tx.account.findUniqueOrThrow({ where: { userId: c.userId } });
       const wallet = await tx.wallet.findFirstOrThrow({ where: { accountId: account.id } });
       await tx.transaction.create({
@@ -382,7 +420,25 @@ export class FlutterwaveBanking {
             reference: journalRef,
             flwRef: string(d.flw_ref),
             gross: gross.toFixed(2),
-            providerFee: fees.toFixed(2),
+            amountTransferred: gross.toFixed(2),
+            totalPaidBySender: gross.toFixed(2),
+            fundingMethod: 'Bank transfer',
+            fundingFee: allocation.bondeFee.toFixed(2),
+            fundingFeeRate: '2%',
+            additionalProviderFee: allocation.providerFee
+              .sub(allocation.flutterwaveFee)
+              .sub(allocation.vat)
+              .toFixed(2),
+            providerFee: allocation.providerFee.toFixed(2),
+            depositFee: allocation.bondeFee.toFixed(2),
+            flutterwaveFee: allocation.flutterwaveFee.toFixed(2),
+            providerVat: allocation.vat.toFixed(2),
+            providerFeePayable: allocation.providerFeePayable.toFixed(2),
+            settled: allocation.settled.toFixed(2),
+            pricingVersion: depositPricingVersion,
+            providerReference: string(d.tx_ref),
+            providerTransactionId: String(d.id),
+            feeReviewReference: `deposit-fee:${d.id}`,
             fee: gross.sub(net).toFixed(2),
           },
         },
@@ -395,6 +451,142 @@ export class FlutterwaveBanking {
           title: 'Funds received',
           content: `${net.toFixed(2)} NGN`,
           metadata: { live: true, reference: journalRef },
+        },
+      });
+    });
+  }
+
+  /** Poll only our bounded fee reservations; this never initiates a provider payment. */
+  async reconcileCollectionFeeReservations() {
+    const cutoff = new Date(Date.now() - 5 * 60000);
+    const rows = await this.prisma.financeInbox.findMany({
+      where: {
+        provider: 'flutterwave',
+        eventType: { in: ['deposit.fee.reconciliation', 'billing.fee.reconciliation'] },
+        status: 'REVIEW',
+        errorCode: 'PROVIDER_FEE_RECONCILIATION_REQUIRED',
+        updatedAt: { lte: cutoff },
+      },
+      orderBy: { updatedAt: 'asc' },
+      take: 3,
+    });
+    for (const row of rows) {
+      const claimed = await this.prisma.financeInbox.updateMany({
+        where: { id: row.id, status: 'REVIEW', updatedAt: { lte: cutoff } },
+        data: { updatedAt: new Date() },
+      });
+      if (!claimed.count) continue;
+      if (row.createdAt.getTime() < Date.now() - 86400000) {
+        await this.prisma.financeInbox.update({
+          where: { id: row.id },
+          data: { errorCode: 'MERCHANT_TARIFF_REVIEW_REQUIRED' },
+        });
+        continue;
+      }
+      const id = object(row.payload).transactionId;
+      if (!Number.isSafeInteger(id) || Number(id) <= 0) continue;
+      await this.reconcileCollectionFeeCase(row).catch(() => undefined);
+    }
+  }
+  async reconcileCollectionFeeCase(row: { id: string; payload: Prisma.JsonValue }) {
+    const data = object(row.payload);
+    const id = data.transactionId;
+    if (
+      !Number.isSafeInteger(id) ||
+      Number(id) <= 0 ||
+      typeof data.userId !== 'string' ||
+      typeof data.journalReference !== 'string'
+    )
+      throw new ProviderError(true, 400);
+    await this.prisma.financeInbox.update({
+      where: { id: row.id },
+      data: { status: 'REVIEW', errorCode: 'PROVIDER_FEE_RECONCILIATION_REQUIRED' },
+    });
+    const receipt = object(await this.client.call(`/transactions/${id}/verify`));
+    await this.reconcileCollectionFeeReceipt(data.userId, data.journalReference, receipt);
+  }
+  private async reconcileCollectionFeeReceipt(
+    userId: string,
+    reference: string,
+    receipt: Record<string, unknown>,
+  ) {
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM profiles WHERE id=${userId}::uuid FOR UPDATE`;
+      const record = await tx.transaction.findFirst({
+        where: { userId, metadata: { path: ['reference'], equals: reference } },
+      });
+      if (!record) return;
+      const meta = object(record.metadata);
+      const isDeposit = meta.pricingVersion === depositPricingVersion && record.type === 'DEPOSIT';
+      const isBilling = meta.pricingVersion === 'ngn-checkout-v1' && record.type === 'PAYMENT';
+      if ((!isDeposit && !isBilling) || receipt.amount_settled == null) return;
+      if (
+        receipt.status !== 'successful' ||
+        receipt.payment_type !== 'bank_transfer' ||
+        receipt.currency !== 'NGN' ||
+        String(receipt.id) !== meta.providerTransactionId ||
+        receipt.tx_ref !== meta.providerReference
+      )
+        throw new ProviderError(false, 409);
+      const reserved = fromFlutterwaveAmount(meta.providerFeePayable);
+      if (reserved.isZero()) return;
+      const settled = fromFlutterwaveAmount(receipt.amount_settled);
+      const gross = fromFlutterwaveAmount(meta.gross);
+      if (!fromFlutterwaveAmount(receipt.amount).equals(gross) || settled.gt(gross))
+        throw new ProviderError(false, 409);
+      const deduction = fromFlutterwaveAmount(meta.settled).sub(settled);
+      if (deduction.lte(0)) return;
+      const inboxWhere = {
+        provider_reference: { provider: 'flutterwave', reference: string(meta.feeReviewReference) },
+      };
+      if (deduction.gt(reserved)) {
+        await tx.financeInbox.update({
+          where: inboxWhere,
+          data: { status: 'REVIEW', errorCode: 'FEE_EXCEEDED_RESERVED_AMOUNT' },
+        });
+        return;
+      }
+      await this.ledger.post(
+        tx,
+        `${reference}:fees:${settled.toFixed(2)}`,
+        'Confirmed Flutterwave deposit fee settlement',
+        [
+          {
+            key: systemKey(
+              isDeposit ? 'flutterwave-clearing' : 'flutterwave-billing-clearing',
+              'NGN',
+            ),
+            currency: 'NGN',
+            kind: isDeposit ? 'CLEARING' : 'EXTERNAL_CLEARING',
+            amount: deduction,
+          },
+          {
+            key: systemKey(
+              isDeposit ? 'flutterwave-deposit-fee-payable' : 'flutterwave-billing-fee-payable',
+              'NGN',
+            ),
+            currency: 'NGN',
+            kind: 'LIABILITY',
+            amount: deduction.negated(),
+          },
+        ],
+      );
+      const remaining = reserved.sub(deduction);
+      await tx.transaction.update({
+        where: { id: record.id },
+        data: {
+          metadata: {
+            ...meta,
+            settled: settled.toFixed(2),
+            providerFeePayable: remaining.toFixed(2),
+          } as Prisma.InputJsonObject,
+        },
+      });
+      await tx.financeInbox.update({
+        where: inboxWhere,
+        data: {
+          status: remaining.isZero() ? 'PROCESSED' : 'REVIEW',
+          errorCode: remaining.isZero() ? null : 'PROVIDER_FEE_RECONCILIATION_REQUIRED',
         },
       });
     });

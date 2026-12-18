@@ -122,7 +122,9 @@ export class FinanceWorker {
     });
   }
   private async issue(op: FinanceOperation) {
+    if (op.currency !== 'NGN') throw new ProviderError(true, 400);
     const c = this.config.get('finance');
+    if (!op.fee.equals(c.ngnIssueFee)) throw new ProviderError(true, 409);
     const customer = await this.prisma.financeCustomer.findUniqueOrThrow({
       where: { userId: op.userId },
     });
@@ -135,6 +137,7 @@ export class FinanceWorker {
           op.currency,
           typeof request.brand === 'string' ? request.brand : undefined,
         );
+    if (programme.brand !== 'Verve') throw new ProviderError(true, 400);
     const sourceId = programme.fundingSourceId;
     let source: Record<string, unknown>;
     try {

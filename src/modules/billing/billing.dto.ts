@@ -10,4 +10,5 @@ export class BillingOrderDto {
 }
 export class BillingConfirmDto {
   @IsString() @Matches(/^\d{4}$/) passcode: string;
+  @IsOptional() @Matches(/^\d+(\.\d{1,2})?$/) acceptedPaymentAmount?: string;
 }

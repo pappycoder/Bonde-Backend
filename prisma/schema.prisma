@@ -1196,6 +1196,7 @@ model BillingOrder {
   failureReason         String?   @map("failure_reason") @db.VarChar(255)
   checkoutProvider      String    @default("flutterwave") @map("checkout_provider")
   checkoutUrl           String?   @map("checkout_url")
+  checkoutPricing       Json?     @map("checkout_pricing")
   checkoutStartedAt     DateTime? @map("checkout_started_at")
   providerTransactionId String?   @unique @map("provider_transaction_id") @db.VarChar(80)
   paidAt                DateTime? @map("paid_at")

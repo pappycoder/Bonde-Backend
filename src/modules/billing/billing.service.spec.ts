@@ -136,6 +136,7 @@ function setup(balance = '20000.00') {
           createdAt: new Date(),
           ...data,
           amount: new Prisma.Decimal(data.amount),
+          checkoutPricing: data.checkoutPricing === Prisma.DbNull ? null : data.checkoutPricing,
         };
         state.orders.push(order);
         return order;
@@ -143,7 +144,7 @@ function setup(balance = '20000.00') {
       update: vi.fn(async ({ where, data }) =>
         Object.assign(
           state.orders.find((o) => o.id === where.id)!,
-          data,
+          { ...data, ...(data.checkoutPricing === Prisma.DbNull ? { checkoutPricing: null } : {}) },
         ),
       ),
       upsert: vi.fn(
