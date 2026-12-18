@@ -53,14 +53,59 @@ Automated evidence is recorded below. Tests use isolated local fixtures and fake
 | Hosted settled-net check and later fee-reserve recovery | Passed |
 | Explicit gross-total acceptance | Passed; missing total is rejected before provider POST |
 | Backend unit tests | 1,045 passed |
-| Integration coverage | All 361 cases covered successfully across full run and corrected-fixture rerun |
+| Integration coverage | Follow-up: all 362 cases passed in six serial groups, with zero failures/skips |
 | Environment and worker transport scripts | 47 and 3 passed |
 | Backend formatting, lint, typecheck, migration drift and build | Passed (two existing lint warnings) |
-| Mobile wallet/card/receipt/profile tests | 323 passed |
+| Mobile home/wallet/card/receipt/profile tests | 377 cases covered successfully; corrected lifecycle fixture rerun passed |
 | Mobile static analysis and Android build | Passed; packaged API URL verified |
-| Manual new-fee mobile acceptance | Not run: no emulator connected |
+| Manual new-fee mobile acceptance | Passed on emulator: card, quotes, net credits, receipts, duplicate callback, automatic Home refresh and deployed insight correction |
 | Real-money tariff/settlement acceptance | Not run: sandbox-only authorization; merchant tariff confirmation required |
 
-Mobile review: [draft PR 14](https://github.com/pappycoder/Bonde-Mobile/pull/14), commit `600f363`. Both repositories use the separate `feat/verve-deposit-fees` branch. The pre-existing generated Android problems report is excluded from the mobile commit. The private environment manifest and Vercel preview/production compatibility values are aligned to `1000.00` and `customer`; credentials were not changed.
+Mobile review: [draft PR 14](https://github.com/pappycoder/Bonde-Mobile/pull/14), commit `1aaae49`. Both repositories use the separate `feat/verve-deposit-fees` branch. The pre-existing generated Android problems report is excluded from the mobile commit. The private environment manifest and Vercel preview/production compatibility values are aligned to `1000.00` and `customer`; credentials were not changed.
 
 Gate evidence: `pnpm check` executed the complete suite and initially reported 347 integration passes plus 14 fixture failures (missing passcode and old deposit receipts without settlement evidence). After correcting only those fixtures, the affected cases and notification fixtures passed in a focused serial rerun. Format/lint/typecheck, migration drift and build checks passed separately on the final files. No failing case remains; the original gate exit code is retained in the private run log rather than relabelled as a successful single run.
+
+
+## Emulator acceptance — 18 December 2026
+
+Tested the installed Android app against `api.usebonde.com`, using the authorized QA account and sandbox providers only. The existing session was retained and normal passcode confirmation/unlock remained enabled. No real money, new hosted user account or production verification bypass was used.
+
+| Mobile action | Observed outcome |
+| --- | --- |
+| Select card network | Verve was the only option; NGN issuance fee displayed as ₦1,000 on selector, review and passcode confirmation. |
+| Cancel issuance confirmation | Wallet stayed ₦24,968.20; no new card or charge. |
+| Confirm Standard card `QA-Verve-Fee-1000` | Sudo issued active Verve •4345 in one attempt. One successful ₦1,000 transaction; wallet became ₦23,968.20. |
+| Card details and receipt | “Card creation”, “Successful” and ₦1,000 total paid/debited; associated card •4345. No second issuer-cost surcharge. |
+| Submit zero funding amount | Did not advance or credit funds. |
+| Request ₦10,000 net deposit | App displayed ₦200 Bonde fee + ₦208.48 provider fee + ₦15.64 VAT; total ₦10,424.12. |
+| Tap Done without payment | “Awaiting your transfer”; wallet stayed ₦23,968.20. |
+| Complete mocked provider bank transfer | Verified Flutterwave transaction 10680450. Signed callback through deployed handler credited ₦10,000 exactly; wallet ₦33,968.20. |
+| Replay same verified callback | HTTP 200, still one deposit transaction, one notification and one journal. No second credit. |
+| Deposit details and receipt | ₦10,424.12 transferred, fees/VAT itemized, ₦10,000 credited. Included fee reserve clearly distinguished. |
+| Smaller quote and background-return retest | ₦104.24 total = ₦100 net + ₦2 Bonde + ₦2.08 provider + ₦0.16 VAT. Verified transaction 10680474 while Home was backgrounded. Corrected app showed ₦34,068.20 after normal unlock without pull-to-refresh. |
+| Permanent-account presentation | Both quotes showed the same existing sandbox account, ending •0155. No replacement DVA was created. |
+
+The starting wallet was ₦24,968.20. Final expected balance is `24,968.20 − 1,000 + 10,000 + 100 = ₦34,068.20`. Existing cards were preserved. The new Standard card remains active with no allocated spending funds.
+
+The provider sandbox reported ₦10,278.18 settled on the first ₦10,424.12 transfer. Its journal credits wallet ₦10,000, Bonde revenue ₦200 and provider-fee liability ₦78.18; it balances exactly. This is the observed sandbox fee discrepancy described above, not additional Bonde revenue or a second charge.
+
+**Scope of the deposit evidence:** the mobile app displayed the permanent DVA. To produce payment evidence, the guarded operator script created a Flutterwave test-key hosted bank-transfer mock, independently verified the successful receipt and replayed its signed notification through the deployed handler. There was no direct wallet/database credit. This proves the deployed deposit reconciliation and mobile presentation; it does **not** prove an external bank transfer over permanent-DVA rails or live-money settlement. The historical native-DVA transfer case remains unproven.
+
+### Issues found and fixes
+
+- Home resumed by refreshing notification status but did not explicitly refresh its financial data. It now refreshes wallet, activity and spending data on resume. The new lifecycle regression passed, and the second sandbox deposit verified the behavior on the emulator.
+- The new creation transaction was included in the “Card purchases this month” total, increasing it from ₦2,595.60 to ₦3,595.60. The backend fix excludes `CARD_CREATION` from merchant/card-budget spending while retaining it as a wallet expense. A database test covers a ₦1,000 fee plus a legacy ₦20 merchant purchase and proves only ₦20 counts toward card spend. The fix was deployed and the actual emulator Home returned to ₦2,595.60 in card purchases, with wallet balance unchanged at ₦34,068.20.
+
+Evidence files are under `outputs/fees-mobile-2026-12-18/`, including verified quotes, card/deposit detail screens and sanitized balanced-ledger proof. Private checkout URLs, API keys and passcodes are excluded.
+
+
+Follow-up automated gate: `pnpm check` was invoked on the insight fix; formatting/lint/typecheck, worker/environment scripts and all 1,045 unit tests passed before the integration runner received SIGTERM. The complete 362-case integration set was subsequently run in six sequential groups (58 + 61 + 44 + 115 + 53 + 31), all passing with no skips. Schema drift and final backend build passed. The deployed emulator insight recheck passed. The mobile combined run covered 377 cases: 376 passed initially and the new lifecycle fixture was corrected to use Android's valid state sequence; its focused rerun passed. Analysis and APK build passed, and the emulator confirmed automatic balance refresh. No failed assertion remains.
+
+
+### Final release and acceptance outcome
+
+Both fixes are complete, pushed on `feat/verve-deposit-fees`, and retested. Backend implementation commit `a924e9a` is deployed as `dpl_2pQub8mBAzNpxmZezw1LYC88XfYu` at `api.usebonde.com`; mobile fix commit is `1aaae49`. Public health returned 200, authenticated routes returned 401 without credentials, the checkout return page returned 200 and queue dispatchers were seeded.
+
+Final actual Home screenshot: `outputs/fees-mobile-2026-12-18/18-home-final-insight.png`. It shows ₦34,068.20 wallet balance and ₦2,595.60 merchant-card purchases. The original ₦1,000 creation receipt remains successful. The emulator is left running with the tested APK. The review APK is `outputs/bonde-verve-fees-2026-12-18.apk`.
+
+Acceptance status: **passed for the requested deployed sandbox mobile flows**. Real-money tariff acceptance and an external transfer over permanent-DVA rails remain unproven; those provider/authorization limitations are unchanged. No new real-money transaction or verification bypass was introduced.
