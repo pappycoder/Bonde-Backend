@@ -12,17 +12,17 @@ Backend-only variables:
 - `FLUTTERWAVE_WEBHOOK_SIGNING_SECRET`: the dashboard webhook secret hash (at least 16 characters).
 - `FLUTTERWAVE_DVA_PREFERRED_BANK`: numeric virtual-account bank code; default `090567`.
 - `FLUTTERWAVE_WALLET_CARD_FUNDING_APPROVED`: explicit production business-use approval gate.
-- `FLUTTERWAVE_WALLET_DEPOSIT_FEE_BEARER`: `business` (default) or `customer`.
+- Deposit fees are customer-paid by product policy. The legacy bearer setting is ignored.
+- New cards are NGN Verve only, with a fixed ₦1,000 total issuance price; the legacy issuance-price setting is ignored.
 
-Set credentials separately for sandbox and production. Existing private `.env` and
-`.env.vercel.json` files are deliberately not populated with invented credentials.
-The private local manifests have retired Paystack/Safe Haven variables removed and empty
-Flutterwave keys added. They remain ignored by Git and are not pushed to Vercel by this change.
-Use the existing environment tooling and the updated example manifests to configure them.
+Set credentials separately for sandbox and production. Private `.env` and
+`.env.vercel.json` files remain ignored by Git; example manifests contain no secrets.
+Retired Paystack/Safe Haven variables are not part of the active configuration.
+Use the existing environment tooling to validate and synchronize the intended deployment scope.
 Keep `BONDE_PAYMENTS_ENABLED`, fees and liquidity gates disabled until validated.
 Flutterwave BVN verification requires account enablement from Flutterwave.
 Confirm virtual-account access, payout access, wallet/card funding approval and prefunding
-arrangements with Flutterwave before enabling production. No deployment is performed here.
+arrangements with Flutterwave before enabling real-money processing. Deploying code does not bypass these gates.
 
 Apply migrations using the existing deployment workflow before starting the new backend.
 The additive migration retains Paystack customer IDs, provider labels, historical orders
@@ -55,7 +55,7 @@ Wallet deposits use the transaction ID from `charge.completed`, then independent
 `/transactions/{id}/verify`. They must match the stable wallet reference, customer email,
 NGN and bank-transfer payment type. One journal per transaction ID prevents duplicate
 credits even when the permanent account reference is reused. Subscription payments cannot
-be credited as deposits. Provider fees use `app_fee` and `merchant_fee` in major units.
+be credited as deposits. See [the customer-paid fee policy](customer-paid-fees-2026-12-18.md) for gross-up, itemization, actual settlement checks and fee-liability reconciliation.
 
 Bank catalogs use `/banks/NG`; recipient names use `POST /accounts/resolve`.
 `GET /api/finance/withdrawal-fee?amount=…` queries actual Flutterwave transfer fees.

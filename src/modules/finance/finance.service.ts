@@ -622,7 +622,7 @@ export class FinanceService {
           },
         },
       });
-      if (['ALLOCATE', 'RETURN', 'WITHDRAW'].includes(command.kind)) {
+      if (['ISSUE', 'ALLOCATE', 'RETURN', 'WITHDRAW'].includes(command.kind)) {
         const wallet = await tx.wallet.findFirstOrThrow({ where: { accountId: account.id } });
         await tx.transaction.create({
           data: {
@@ -630,10 +630,15 @@ export class FinanceService {
             userId,
             walletId: wallet.id,
             cardId,
-            type: command.kind === 'WITHDRAW' ? 'WITHDRAWAL' : 'TRANSFER',
+            type:
+              command.kind === 'WITHDRAW'
+                ? 'WITHDRAWAL'
+                : command.kind === 'ISSUE'
+                  ? 'PAYMENT'
+                  : 'TRANSFER',
             status: status === 'SUCCEEDED' ? 'SUCCESS' : 'PENDING',
             approvalStatus: 'APPROVED',
-            amount,
+            amount: command.kind === 'ISSUE' ? amount.add(fee) : amount,
             currency: command.currency,
             description:
               command.kind === 'WITHDRAW'
@@ -647,6 +652,13 @@ export class FinanceService {
               live: true,
               operationId,
               kind: command.kind,
+              ...(command.kind === 'ISSUE'
+                ? {
+                    transactionType: 'CARD_CREATION',
+                    network: 'Verve',
+                    paymentMethod: 'BONDE Wallet',
+                  }
+                : {}),
               direction: command.kind === 'RETURN' ? 'CREDIT' : 'DEBIT',
               fee: fee.toFixed(2),
             },

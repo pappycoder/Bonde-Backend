@@ -1,3 +1,4 @@
+import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { FinanceCapabilities } from '../src/modules/finance/finance-capabilities.service.js';
@@ -47,6 +48,11 @@ export function bootFinanceE2EApp(options: BootE2EOptions = {}) {
       },
       ...(options.overrides ?? []),
     ],
+  }).then((ctx) => {
+    // Most financial-boundary fixtures isolate other operations from issuance
+    // pricing. Dedicated product-pricing cases restore the real 1000 NGN fee.
+    ctx.app.get(ConfigService).get('finance').ngnIssueFee = '0.00';
+    return ctx;
   });
 }
 

@@ -1,3 +1,4 @@
+import { depositQuote } from '../src/modules/finance/deposit-pricing.js';
 import { FlutterwaveClient } from '../src/modules/finance/flutterwave.client.js';
 import { FinanceEvents } from '../src/modules/finance/finance-events.service.js';
 import { afterAll, afterEach, beforeEach, describe, expect } from 'vitest';
@@ -52,6 +53,8 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
           status: 'successful',
           currency: 'NGN',
           amount: Number(d.amount),
+          charged_amount: Number(d.amount),
+          amount_settled: new Prisma.Decimal(String(d.amount)).sub(String(d.fees ?? 0)).toFixed(2),
           app_fee: Number(d.fees ?? 0),
           merchant_fee: 0,
           payment_type: 'bank_transfer',
@@ -227,15 +230,17 @@ describe('verified bank deposit through card purchases and bank withdrawal', () 
       .expect(200);
   }
   async function deposit(amount = 1000, id = 'deposit') {
+    // Keep existing downstream spend fixtures at the requested net wallet value.
+    const quote = depositQuote(String(amount));
     const data = {
       _id: id,
       sessionId: `session-${id}`,
       account: 'deposit-id',
       creditAccountNumber: depositNumber,
-      amount,
+      amount: Number(quote.totalToSend),
       status: 'Completed',
       type: 'Inwards',
-      fees: 0,
+      fees: Number(quote.providerFee),
     };
     transfers.set(data.sessionId, data);
     await bankEvent(data, 'account.credit');

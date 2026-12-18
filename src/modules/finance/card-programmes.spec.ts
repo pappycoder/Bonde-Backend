@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { cardProgrammes, selectCardProgramme } from './card-programmes.js';
 import type { FinanceConfig } from './finance.config.js';
@@ -30,12 +31,12 @@ const config = {
 } as FinanceConfig;
 
 describe('fixed card programmes', () => {
-  it('offers only Verve for NGN and Visa/Mastercard for USD', () => {
+  it('offers only NGN Verve for new issuance', () => {
     expect(cardProgrammes(config, 'NGN')).toEqual([programmes[0]]);
-    expect(cardProgrammes(config, 'USD').map((p) => p.brand)).toEqual(['Visa', 'MasterCard']);
+    expect(cardProgrammes(config, 'USD')).toEqual([]);
     expect(selectCardProgramme(config, 'NGN').brand).toBe('Verve');
-    expect(selectCardProgramme(config, 'USD').brand).toBe('MasterCard');
-    expect(selectCardProgramme(config, 'USD', 'Visa').settlementId).toBe('mc-account');
+    expect(() => selectCardProgramme(config, 'USD')).toThrow('not available');
+    expect(() => selectCardProgramme(config, 'USD', 'Visa')).toThrow('not available');
   });
   it('rejects unsupported brand/currency pairs without accepting stale configuration overrides', () => {
     const stale = { ...config, ngnBrand: 'Visa', ngnCardProgrammes: programmes };
@@ -63,18 +64,18 @@ describe('fixed card programmes', () => {
     );
     const command = {
       kind: 'ISSUE' as const,
-      currency: 'USD' as const,
-      brand: 'MasterCard' as const,
+      currency: 'NGN' as const,
+      brand: 'Verve' as const,
       amount: '0.00',
-      fee: '5.00',
+      fee: '2.50',
     };
     expect(() => service.validate(command)).not.toThrow();
-    expect(() => service.validate({ ...command, fee: '2.50' })).toThrow('Fees changed');
-    expect(() => service.validate({ ...command, brand: 'Verve' })).toThrow('not available');
+    expect(() => service.validate({ ...command, fee: '5.00' })).toThrow('Fees changed');
+    expect(() => service.validate({ ...command, brand: 'MasterCard' })).toThrow('not available');
     expect(() => service.validate({ ...command, kind: 'PAUSE', fee: '0.00' })).toThrow(
       'only be selected',
     );
-    expect(fingerprint(command)).not.toBe(fingerprint({ ...command, brand: 'Verve' }));
+    expect(fingerprint(command)).not.toBe(fingerprint({ ...command, brand: 'MasterCard' }));
   });
   it('publishes enabled choices without exposing settlement routing', () => {
     const c = {
@@ -97,17 +98,14 @@ describe('fixed card programmes', () => {
       { brand: 'Verve', issueFee: '2.50' },
     ]);
     expect(capabilities.view().currencies.USD.enabled).toBe(false);
-    expect(capabilities.view().currencies.USD.programmes).toEqual([
-      { brand: 'Visa', issueFee: '5.00' },
-      { brand: 'MasterCard', issueFee: '5.00' },
-    ]);
+    expect(capabilities.view().currencies.USD.programmes).toEqual([]);
     c.ngnEnabled = false;
     expect(capabilities.view().currencies.NGN.programmes).toEqual([]);
   });
   it('uses accepted routing even after the configured programme changes', async () => {
     const sudo = {
       call: vi.fn(async (path: string) => {
-        if (path === '/fundingsources/mc-source')
+        if (path === '/fundingsources/verve-source')
           return {
             type: 'gateway',
             status: 'active',
@@ -144,18 +142,19 @@ describe('fixed card programmes', () => {
     await expect(
       issue.issue({
         id: 'operation',
+        fee: new Prisma.Decimal('2.50'),
         currency: 'NGN',
         userId: 'owner',
-        request: { brand: 'MasterCard', issuanceProgramme: programmes[1] },
+        request: { brand: 'Verve', issuanceProgramme: programmes[0] },
       }),
     ).rejects.toThrow();
     expect(sudo.call).toHaveBeenCalledWith(
       '/cards',
       'POST',
       expect.objectContaining({
-        brand: 'MasterCard',
-        fundingSourceId: 'mc-source',
-        debitAccountId: 'mc-account',
+        brand: 'Verve',
+        fundingSourceId: 'verve-source',
+        debitAccountId: 'verve-account',
         spendingControls: {
           allowedCategories: [],
           blockedCategories: [],
