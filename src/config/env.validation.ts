@@ -113,7 +113,10 @@ export const envValidationSchema = Joi.object({
   FLUTTERWAVE_WALLET_CARD_FUNDING_APPROVED: Joi.boolean().default(false),
   FLUTTERWAVE_WALLET_DEPOSIT_FEE_BEARER: Joi.string()
     .valid('business', 'customer')
-    .default('business'),
+    .default('customer')
+    .description(
+      'Legacy setting; deposits always charge the customer under the current product policy',
+    ),
   BONDE_PAYMENTS_ENVIRONMENT: Joi.string().valid('sandbox', 'production').default('sandbox'),
   BONDE_PAYMENTS_ENABLED: Joi.boolean().default(false),
   SUDO_NGN_CARDS_ENABLED: Joi.forbidden().description(
@@ -140,7 +143,13 @@ export const envValidationSchema = Joi.object({
   SUDO_USD_CARD_BRAND: Joi.forbidden().description(
     'Fixed in code; remove this environment variable',
   ),
-  SUDO_NGN_CARD_ISSUANCE_FEE: Joi.string().allow('').default('0.00'),
+  SUDO_NGN_CARD_ISSUANCE_FEE: Joi.string()
+    .empty('')
+    .pattern(/^\d+(\.\d{1,2})?$/)
+    .default('1000.00')
+    .description(
+      'Legacy setting; the total NGN Verve customer creation price is fixed at 1000 NGN',
+    ),
   SUDO_USD_CARD_ISSUANCE_FEE: Joi.string().allow('').default('0.00'),
   BONDE_JOBS_AUTH_TOKEN: Joi.string().allow('').default(''),
   NODE_ENV: Joi.string().valid('development', 'production', 'test').default('development'),

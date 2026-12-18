@@ -10,6 +10,8 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
+  Header,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -31,6 +33,7 @@ import {
   CategorizeWalletTransactionDto,
   DeleteBankAccountResponseDto,
   DepositAccountDto,
+  DepositQuoteDto,
   ResolveBankAccountDto,
   ResolvedBankAccountDto,
   SavedBankAccountDto,
@@ -39,6 +42,7 @@ import {
   WalletCategoryResponseDto,
 } from './funding.dto.js';
 
+import { depositQuote } from '../finance/deposit-pricing.js';
 import { BankAccountsService } from './bank-accounts.service.js';
 
 /** Verified recipient, deposit and budgeting presentation. */
@@ -135,6 +139,17 @@ export class FundingController {
     return this.banks.resolve(dto.bankCode, dto.accountNumber);
   }
 
+  @Get('deposit-quote')
+  @StrictThrottle()
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({
+    summary: 'Quote customer-paid Bonde and Flutterwave deposit charges for an NGN wallet credit',
+  })
+  @ApiOkResponse({ type: DepositQuoteDto })
+  depositQuote(@Query('amount') amount: string) {
+    return depositQuote(amount ?? '');
+  }
+
   @Get('deposit-account')
   @ApiOperation({ summary: 'Get your funding virtual account (creates one per user)' })
   @ApiOkResponse({ type: DepositAccountDto })
@@ -156,6 +171,10 @@ export class FundingController {
       currency: 'NGN',
       isPermanent: true,
       expiresAt: null,
+      depositFeeRate: '0.02',
+      providerFeeRate: '0.02',
+      providerVatRate: '0.075',
+      feeBearer: 'customer',
     };
   }
 }

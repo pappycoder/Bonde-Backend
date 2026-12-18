@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
+import { checkoutQuote } from '../src/modules/finance/deposit-pricing.js';
 import { BillingService } from '../src/modules/billing/billing.service.js';
 import { FlutterwaveCheckout } from '../src/modules/billing/flutterwave-checkout.service.js';
 import { ProviderError } from '../src/modules/finance/providers.js';
@@ -47,8 +48,12 @@ describe('database-backed subscription lifecycle and interrupted checkout recove
     ).body;
   }
   async function confirm(id: string) {
+    const saved = await ctx.http.get(`/billing/orders/${id}`).expect(200);
     return (
-      await ctx.http.post(`/billing/orders/${id}/confirm`).send({ passcode: '1234' }).expect(201)
+      await ctx.http
+        .post(`/billing/orders/${id}/confirm`)
+        .send({ passcode: '1234', acceptedPaymentAmount: saved.body.amount })
+        .expect(201)
     ).body;
   }
   async function balance() {
@@ -179,7 +184,7 @@ describe('database-backed subscription lifecycle and interrupted checkout recove
     checkout.checkout.mockRejectedValueOnce(new ProviderError(true, 400));
     await ctx.http
       .post(`/billing/orders/${pending.id}/confirm`)
-      .send({ passcode: '1234' })
+      .send({ passcode: '1234', acceptedPaymentAmount: pending.amount })
       .expect(500);
     const rejected = await ctx.prisma.billingOrder.findUniqueOrThrow({ where: { id: pending.id } });
     expect(rejected.checkoutStartedAt).toBeNull();
@@ -202,11 +207,11 @@ describe('database-backed subscription lifecycle and interrupted checkout recove
     checkout.checkout.mockRejectedValueOnce(new ProviderError(false, 0));
     await ctx.http
       .post(`/billing/orders/${pending.id}/confirm`)
-      .send({ passcode: '1234' })
+      .send({ passcode: '1234', acceptedPaymentAmount: pending.amount })
       .expect(500);
     await ctx.http
       .post(`/billing/orders/${pending.id}/confirm`)
-      .send({ passcode: '1234' })
+      .send({ passcode: '1234', acceptedPaymentAmount: pending.amount })
       .expect(409);
     await ctx.http.post(`/billing/orders/${pending.id}/cancel`).expect(409);
     expect(checkout.checkout).toHaveBeenCalledTimes(1);
@@ -218,7 +223,8 @@ describe('database-backed subscription lifecycle and interrupted checkout recove
     checkout.verify.mockResolvedValue({
       id: 'flutterwave:8812',
       reference: `bonde-billing-${pending.id}`,
-      amount: '6000.00',
+      amount: checkoutQuote('6000.00').totalToSend,
+      settledAmount: '6000.00',
       currency: 'NGN',
       successful: true,
     });

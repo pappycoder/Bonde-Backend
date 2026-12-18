@@ -17,10 +17,12 @@ function fixture(
     financeJournal: { findUnique: vi.fn(async () => (credited ? {} : null)) },
     account: { findUniqueOrThrow: vi.fn(async () => ({ id: 'account' })) },
     wallet: { findFirstOrThrow: vi.fn(async () => ({ id: 'wallet' })) },
-    transaction: { create: vi.fn() },
+    transaction: { create: vi.fn(), findFirst: vi.fn(async () => null) },
     notification: { create: vi.fn() },
+    financeInbox: { upsert: vi.fn() },
   };
   const db = {
+    financeJournal: tx.financeJournal,
     financeCustomer: {
       findUnique: vi.fn(async () => ({
         userId,
@@ -41,7 +43,8 @@ function fixture(
       status: 'successful',
       payment_type: 'bank_transfer',
       amount: 25000,
-      app_fee: 100,
+      app_fee: 500,
+      amount_settled: 24462.5,
       merchant_fee: 0,
       flw_ref: 'provider-reference',
       customer: { email: 'owner@example.test' },
@@ -72,7 +75,7 @@ describe('Flutterwave wallet deposit references', () => {
         string,
         Array<{ amount: { toFixed: (n: number) => string }; kind: string }>,
       ];
-      expect(lines[3].find((x) => x.kind === 'WALLET')?.amount.toFixed(2)).toBe('25000.00');
+      expect(lines[3].find((x) => x.kind === 'WALLET')?.amount.toFixed(2)).toBe('23982.84');
     },
   );
   it('accepts mock customer aliases only for explicit sandbox fixtures', async () => {

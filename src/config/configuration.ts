@@ -129,8 +129,7 @@ export default (): AppConfig => ({
     flutterwaveWebhookSigningSecret: process.env.FLUTTERWAVE_WEBHOOK_SIGNING_SECRET ?? '',
     flutterwavePreferredBank: process.env.FLUTTERWAVE_DVA_PREFERRED_BANK ?? '090567',
     flutterwaveApproved: process.env.FLUTTERWAVE_WALLET_CARD_FUNDING_APPROVED === 'true',
-    flutterwaveDepositFeeBearer:
-      process.env.FLUTTERWAVE_WALLET_DEPOSIT_FEE_BEARER === 'customer' ? 'customer' : 'business',
+    flutterwaveDepositFeeBearer: 'customer',
     environment: process.env.BONDE_PAYMENTS_ENVIRONMENT === 'production' ? 'production' : 'sandbox',
     enabled: process.env.BONDE_PAYMENTS_ENABLED === 'true',
     ngnEnabled: true,
@@ -144,7 +143,7 @@ export default (): AppConfig => ({
     usdFundingSourceId: process.env.SUDO_USD_CARD_FUNDING_SOURCE_ID ?? '',
     ngnSettlementId: process.env.SUDO_NGN_SETTLEMENT_ACCOUNT_ID ?? '',
     usdSettlementId: process.env.SUDO_USD_SETTLEMENT_ACCOUNT_ID ?? '',
-    ngnIssueFee: process.env.SUDO_NGN_CARD_ISSUANCE_FEE ?? '0.00',
+    ngnIssueFee: '1000.00',
     usdIssueFee: process.env.SUDO_USD_CARD_ISSUANCE_FEE ?? '0.00',
     jobToken: process.env.BONDE_JOBS_AUTH_TOKEN ?? '',
   },

@@ -96,6 +96,7 @@ export class FinanceEvents {
     for (const event of events) {
       await this.processEvent(event);
     }
+    await this.flutterwave?.reconcileCollectionFeeReservations?.();
     return { events: events.length };
   }
   private async processEvent(event: FinanceInbox, processFollowUps = false) {
@@ -103,6 +104,12 @@ export class FinanceEvents {
       const ref = event.payload as Record<string, string>;
       if (event.provider === 'flutterwave') {
         if (!this.flutterwave) throw new ProviderError(false, 503);
+        if (
+          ['deposit.fee.reconciliation', 'billing.fee.reconciliation'].includes(event.eventType)
+        ) {
+          await this.flutterwave.reconcileCollectionFeeCase(event);
+          return;
+        }
         if (event.eventType.startsWith('chargeback.')) {
           await this.flutterwave.risk(ref.id);
           await this.prisma.financeInbox.update({

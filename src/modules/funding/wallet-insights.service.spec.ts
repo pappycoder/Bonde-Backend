@@ -29,7 +29,11 @@ function setup() {
         },
       ]),
     },
-    $queryRaw: vi.fn(async (..._args: unknown[]) => [{ id: 'tx-a' }]),
+    $queryRaw: vi.fn(async (...args: unknown[]) =>
+      (args[0] as TemplateStringsArray).join('?').includes('GROUP BY')
+        ? [{ cardId: 'card-a', amount: new Prisma.Decimal('200.25') }]
+        : [{ id: 'tx-a' }],
+    ),
   };
   return { prisma, service: new WalletInsightsService(prisma as never) };
 }
