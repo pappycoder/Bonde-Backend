@@ -67,6 +67,6 @@ export class BillingController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: BillingConfirmDto,
   ) {
-    return this.billing.confirm(user.userId, id, dto.passcode);
+    return this.billing.confirm(user.userId, id, dto.passcode, dto.acceptedPaymentAmount);
   }
 }

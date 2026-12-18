@@ -1,3 +1,4 @@
+import { depositQuote } from '../src/modules/finance/deposit-pricing.js';
 import { randomUUID } from 'node:crypto';
 import { NotificationStatus, NotificationType } from '@prisma/client';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -23,6 +24,7 @@ import {
 } from './e2e-app.js';
 
 describe('Notifications (self-service e2e)', () => {
+  const quote = depositQuote('100');
   let ctx: BootedE2EApp;
   beforeEach(async () => {
     ctx = await bootFinanceE2EApp({
@@ -37,8 +39,9 @@ describe('Notifications (self-service e2e)', () => {
               flw_ref: 'FLW-notification-deposit-123',
               status: 'successful',
               currency: 'NGN',
-              amount: 100,
-              app_fee: 0,
+              amount: Number(quote.totalToSend),
+              amount_settled: 102,
+              app_fee: Number(quote.providerFee),
               merchant_fee: 0,
               payment_type: 'bank_transfer',
               customer: { email: SEED_USER_EMAIL },

@@ -78,7 +78,7 @@ describe('provider and purpose-specific payment environment', () => {
       usdFundingSourceId: 'usd-source',
       ngnSettlementId: 'ngn-account',
       usdSettlementId: 'usd-account',
-      ngnIssueFee: '200.00',
+      ngnIssueFee: '1000.00',
       usdIssueFee: '2.00',
       flutterwaveSecretKey: 'FLWSECK-fixture-X',
       flutterwavePreferredBank: '090567',

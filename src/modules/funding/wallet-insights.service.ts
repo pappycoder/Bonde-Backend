@@ -30,11 +30,19 @@ export class WalletInsightsService {
     };
     const [total, grouped, cards] = await Promise.all([
       this.prisma.transaction.aggregate({ where, _sum: { amount: true } }),
-      this.prisma.transaction.groupBy({
-        by: ['cardId'],
-        where: { ...where, type: TransactionType.PAYMENT, cardId: { not: null } },
-        _sum: { amount: true },
-      }),
+      // A creation fee is a wallet expense, not a merchant purchase or card-budget spend.
+      // COALESCE retains historical purchases whose metadata has no transactionType.
+      this.prisma.$queryRaw<Array<{ cardId: string; amount: Prisma.Decimal }>>`
+        SELECT "card_id" AS "cardId", SUM("amount") AS "amount"
+        FROM "transactions"
+        WHERE "user_id" = ${userId}::uuid AND "wallet_id" = ${wallet.id}::uuid
+          AND "currency" = 'NGN' AND "status" = 'SUCCESS'
+          AND "approval_status" = 'APPROVED' AND "type" = 'PAYMENT'
+          AND "card_id" IS NOT NULL AND "metadata" @> '{"live":true}'::jsonb
+          AND COALESCE("metadata"->>'transactionType', '') <> 'CARD_CREATION'
+          AND "created_at" >= ${start} AND "created_at" < ${resetAt}
+        GROUP BY "card_id"
+      `.then((rows) => rows.map((row) => ({ cardId: row.cardId, _sum: { amount: row.amount } }))),
       this.prisma.card.findMany({
         where: {
           userId,

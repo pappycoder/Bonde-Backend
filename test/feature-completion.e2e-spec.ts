@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
+import { checkoutQuote } from '../src/modules/finance/deposit-pricing.js';
 import { ConfigService } from '@nestjs/config';
 import { BillingService } from '../src/modules/billing/billing.service.js';
 import { billingDate } from '../src/modules/billing/billing.catalog.js';
@@ -36,6 +37,7 @@ describe('Flutterwave bank-transfer payments, annual allowances and private chat
     vi.restoreAllMocks();
     await ctx.close();
   });
+  const quotes = new Map<string, string>();
   async function order(productId: string, method = 'WALLET') {
     const response = await ctx.http
       .post('/billing/orders')
@@ -46,6 +48,7 @@ describe('Flutterwave bank-transfer payments, annual allowances and private chat
         recurringConsent: true,
       })
       .expect(201);
+    quotes.set(response.body.id, response.body.amount);
     return response.body.id as string;
   }
   it('verifies bank-transfer money exactly once across callback/reconcile races without debiting the wallet', async () => {
@@ -58,7 +61,7 @@ describe('Flutterwave bank-transfer payments, annual allowances and private chat
     const id = await order('starter-10', 'BANK_TRANSFER');
     const pending = await ctx.http
       .post(`/billing/orders/${id}/confirm`)
-      .send({ passcode: '1234' })
+      .send({ passcode: '1234', acceptedPaymentAmount: quotes.get(id) })
       .expect(201);
     expect(pending.body.status).toBe('PENDING');
     expect(pending.body.checkout.authorizationUrl).toBe('https://checkout.flutterwave.com/fixture');
@@ -68,7 +71,8 @@ describe('Flutterwave bank-transfer payments, annual allowances and private chat
     vi.spyOn(provider, 'verify').mockResolvedValue({
       id: 'flutterwave:9010',
       reference: `bonde-billing-${id}`,
-      amount: '5000.00',
+      amount: checkoutQuote('5000.00').totalToSend,
+      settledAmount: '5000.00',
       currency: 'NGN',
       successful: true,
     });
@@ -106,7 +110,10 @@ describe('Flutterwave bank-transfer payments, annual allowances and private chat
       authorizationUrl: 'https://checkout.flutterwave.com/fixture',
     } as never);
     const id = await order('starter-10', 'BANK_TRANSFER');
-    await ctx.http.post(`/billing/orders/${id}/confirm`).send({ passcode: '1234' }).expect(201);
+    await ctx.http
+      .post(`/billing/orders/${id}/confirm`)
+      .send({ passcode: '1234', acceptedPaymentAmount: quotes.get(id) })
+      .expect(201);
     vi.spyOn(provider, 'verify').mockResolvedValue({
       id: 'flutterwave:9010',
       reference: `bonde-billing-${id}`,
@@ -125,7 +132,10 @@ describe('Flutterwave bank-transfer payments, annual allowances and private chat
   });
   it('charges one annual fee and releases only the current monthly allowance, including after cancellation', async () => {
     const id = await order('premium-annual');
-    await ctx.http.post(`/billing/orders/${id}/confirm`).send({ passcode: '1234' }).expect(201);
+    await ctx.http
+      .post(`/billing/orders/${id}/confirm`)
+      .send({ passcode: '1234', acceptedPaymentAmount: quotes.get(id) })
+      .expect(201);
     const paid = await ctx.prisma.billingOrder.findUniqueOrThrow({ where: { id } });
     expect(paid.amount.toFixed(2)).toBe('72000.00');
     expect(paid.periodEnd).toEqual(billingDate(paid.paidAt!, 12));
@@ -175,10 +185,13 @@ describe('Flutterwave bank-transfer payments, annual allowances and private chat
     const external = await order('premium-annual', 'BANK_TRANSFER');
     await ctx.http
       .post(`/billing/orders/${external}/confirm`)
-      .send({ passcode: '1234' })
+      .send({ passcode: '1234', acceptedPaymentAmount: quotes.get(external) })
       .expect(201);
     const wallet = await order('premium-annual');
-    await ctx.http.post(`/billing/orders/${wallet}/confirm`).send({ passcode: '1234' }).expect(409);
+    await ctx.http
+      .post(`/billing/orders/${wallet}/confirm`)
+      .send({ passcode: '1234', acceptedPaymentAmount: quotes.get(wallet) })
+      .expect(409);
     expect(
       (
         await ctx.prisma.financeAccount.findUniqueOrThrow({
@@ -189,7 +202,8 @@ describe('Flutterwave bank-transfer payments, annual allowances and private chat
     vi.spyOn(provider, 'verify').mockResolvedValue({
       id: 'flutterwave:9013',
       reference: `bonde-billing-${external}`,
-      amount: '72000.00',
+      amount: checkoutQuote('72000.00').totalToSend,
+      settledAmount: '72000.00',
       currency: 'NGN',
       successful: true,
     });
@@ -207,7 +221,10 @@ describe('Flutterwave bank-transfer payments, annual allowances and private chat
     vi.spyOn(jobs, 'enabled', 'get').mockReturnValue(true);
     vi.spyOn(jobs, 'kick').mockResolvedValue();
     vi.spyOn(jobs, 'schedule').mockRejectedValue(new Error('test queue outage'));
-    await ctx.http.post(`/billing/orders/${id}/confirm`).send({ passcode: '1234' }).expect(500);
+    await ctx.http
+      .post(`/billing/orders/${id}/confirm`)
+      .send({ passcode: '1234', acceptedPaymentAmount: quotes.get(id) })
+      .expect(500);
     expect(
       (
         await ctx.prisma.financeAccount.findUniqueOrThrow({

@@ -11,12 +11,12 @@ export interface CardProgramme {
   settlementId: string;
 }
 
-// Product policy is fixed in code; credentials, pricing and account IDs remain private config.
-const brandsByCurrency = { NGN: ['Verve'], USD: ['Visa', 'MasterCard'] } as const;
+// New issuance is NGN Verve only. Routing remains private; runtime customer pricing is fixed in configuration.
+const brandsByCurrency = { NGN: ['Verve'] } as const;
 export const defaultCardBrand = { NGN: 'Verve', USD: 'MasterCard' } as const;
 
 export function cardProgrammes(c: FinanceConfig, currency: string): CardProgramme[] {
-  if (currency !== 'NGN' && currency !== 'USD') return [];
+  if (currency !== 'NGN') return [];
   return brandsByCurrency[currency].map((brand) => ({
     brand,
     issueFee: currency === 'NGN' ? c.ngnIssueFee : c.usdIssueFee,

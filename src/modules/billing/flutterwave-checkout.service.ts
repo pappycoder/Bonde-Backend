@@ -2,13 +2,15 @@ import { Injectable, BadRequestException, ServiceUnavailableException } from '@n
 import { ConfigService } from '@nestjs/config';
 import type { AppConfig } from '../../config/configuration.js';
 import { FlutterwaveClient, fromFlutterwaveAmount } from '../finance/flutterwave.client.js';
-import { object, string } from '../finance/providers.js';
+import { object, string, ProviderError } from '../finance/providers.js';
 export interface VerifiedPayment {
   id: string;
   reference: string;
   amount: string;
   currency: string;
   successful: boolean;
+  settledAmount?: string;
+  chargedAmount?: string;
 }
 
 @Injectable()
@@ -27,13 +29,34 @@ export class FlutterwaveCheckout {
     );
   }
   async checkout(
-    order: { id: string; amount: string; currency: string },
+    order: { id: string; amount: string; currency: string; checkoutPricing?: unknown },
     customer: { email: string },
   ) {
     if (!this.enabled())
       throw new ServiceUnavailableException('Flutterwave checkout is not configured');
     if (order.currency !== 'NGN')
       throw new BadRequestException('Bank-transfer checkout supports NGN only');
+    if (order.checkoutPricing) {
+      // The app already includes processing fees. Refuse a gateway setting that
+      // would add another surcharge, or an estimate above the approved maximum.
+      let quote: Record<string, unknown>;
+      try {
+        quote = object(
+          await this.client.call(
+            `/transactions/fee?amount=${encodeURIComponent(order.amount)}&currency=NGN&payment_type=bank_transfer`,
+          ),
+        );
+      } catch {
+        throw new ProviderError(true, 503);
+      }
+      const pricing = object(order.checkoutPricing);
+      if (
+        quote.currency !== 'NGN' ||
+        !fromFlutterwaveAmount(quote.charge_amount).equals(order.amount) ||
+        fromFlutterwaveAmount(quote.fee).gt(fromFlutterwaveAmount(pricing.providerFee))
+      )
+        throw new ProviderError(true, 409);
+    }
     const data = object(
       await this.client.call('/payments', 'POST', {
         customer: { email: customer.email },
@@ -71,6 +94,12 @@ export class FlutterwaveCheckout {
       id: `flutterwave:${String(d.id ?? '')}`,
       reference: string(d.tx_ref),
       amount: fromFlutterwaveAmount(d.amount).toFixed(2),
+      ...(d.amount_settled == null
+        ? {}
+        : { settledAmount: fromFlutterwaveAmount(d.amount_settled).toFixed(2) }),
+      ...(d.charged_amount == null
+        ? {}
+        : { chargedAmount: fromFlutterwaveAmount(d.charged_amount).toFixed(2) }),
       currency: string(d.currency),
       successful: d.status === 'successful' && d.payment_type === 'bank_transfer',
     };

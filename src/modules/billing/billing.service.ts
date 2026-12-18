@@ -29,7 +29,8 @@ import { FlutterwaveCheckout } from './flutterwave-checkout.service.js';
 import type { VerifiedPayment } from './flutterwave-checkout.service.js';
 import { BillingOrderDto } from './billing.dto.js';
 import { QueueJobs } from '../../common/jobs/queue-jobs.service.js';
-import { ProviderError } from '../finance/providers.js';
+import { checkoutQuote } from '../finance/deposit-pricing.js';
+import { ProviderError, object } from '../finance/providers.js';
 
 @Injectable()
 export class BillingService {
@@ -55,9 +56,9 @@ export class BillingService {
     const settings = this.config.get('profileHub', { infer: true });
     return {
       free: { welcomeCredits: WELCOME_CREDITS },
-      premium: PREMIUM_MONTHLY,
-      packs: CREDIT_PACKS,
-      annual: PREMIUM_ANNUAL,
+      premium: { ...PREMIUM_MONTHLY, bankTransferQuote: checkoutQuote(PREMIUM_MONTHLY.amount) },
+      packs: CREDIT_PACKS.map((p) => ({ ...p, bankTransferQuote: checkoutQuote(p.amount) })),
+      annual: { ...PREMIUM_ANNUAL, bankTransferQuote: checkoutQuote(PREMIUM_ANNUAL.amount) },
       billingEnabled:
         settings.billingEnabled &&
         (this.capabilities.view().currencies.NGN.enabled || !!this.selectedCheckout()?.enabled()),
@@ -145,6 +146,12 @@ export class BillingService {
             status: 'PENDING',
             paymentMethod: dto.paymentMethod,
             checkoutProvider: 'flutterwave',
+            checkoutPricing:
+              dto.paymentMethod === 'BANK_TRANSFER'
+                ? existing.paymentMethod === 'BANK_TRANSFER' && existing.checkoutStartedAt
+                  ? (existing.checkoutPricing ?? Prisma.DbNull)
+                  : checkoutQuote(existing.amount.toFixed(2))
+                : Prisma.DbNull,
             cardId: dto.cardId ?? null,
             failureReason: null,
           },
@@ -162,6 +169,8 @@ export class BillingService {
           credits: product.credits,
           paymentMethod: dto.paymentMethod,
           checkoutProvider: 'flutterwave',
+          checkoutPricing:
+            dto.paymentMethod === 'BANK_TRANSFER' ? checkoutQuote(product.amount) : Prisma.DbNull,
           cardId: dto.cardId,
         },
       });
@@ -236,7 +245,11 @@ export class BillingService {
     let checkout: Awaited<ReturnType<FlutterwaveCheckout['checkout']>>;
     try {
       checkout = await this.flutterwave.checkout(
-        { ...prepared.order, amount: prepared.order.amount.toFixed(2) },
+        {
+          ...prepared.order,
+          amount:
+            this.checkoutPrice(prepared.order)?.totalToSend ?? prepared.order.amount.toFixed(2),
+        },
         { email: prepared.profile!.email },
       );
     } catch (error) {
@@ -308,9 +321,22 @@ export class BillingService {
       paymentMethod: string;
       checkoutStartedAt: Date | null;
       checkoutProvider?: string;
+      checkoutPricing?: Prisma.JsonValue | null;
     },
     payment: VerifiedPayment,
   ) {
+    const price = this.checkoutPrice(order);
+    if (
+      price &&
+      (payment.settledAmount === undefined ||
+        new Prisma.Decimal(payment.settledAmount).lt(order.amount) ||
+        new Prisma.Decimal(payment.settledAmount).gt(price.totalToSend) ||
+        (payment.chargedAmount !== undefined &&
+          !new Prisma.Decimal(payment.chargedAmount).equals(price.totalToSend)))
+    )
+      throw new ConflictException(
+        'The verified payment fees or settlement need review. No entitlement was granted.',
+      );
     if (
       !payment.successful ||
       !(
@@ -319,7 +345,9 @@ export class BillingService {
       payment.reference !== `bonde-billing-${order.id}` ||
       payment.currency !== order.currency ||
       !/^\d+(\.\d{1,2})?$/.test(payment.amount) ||
-      !order.amount.equals(payment.amount) ||
+      !new Prisma.Decimal(this.checkoutPrice(order)?.totalToSend ?? order.amount).equals(
+        payment.amount,
+      ) ||
       order.paymentMethod !== 'BANK_TRANSFER' ||
       !order.checkoutStartedAt
     )
@@ -379,7 +407,7 @@ export class BillingService {
       });
     }
   }
-  async confirm(userId: string, id: string, code: string) {
+  async confirm(userId: string, id: string, code: string, acceptedPaymentAmount?: string) {
     await this.passcode.validate(userId, code);
     const settings = this.config.get('profileHub', { infer: true });
     if (!settings.billingEnabled)
@@ -388,6 +416,12 @@ export class BillingService {
       );
     const order = await this.prisma.billingOrder.findFirst({ where: { id, userId } });
     if (!order) throw new NotFoundException('Purchase not found');
+    if (order.status === 'SUCCESS') return this.view(order);
+    const price = this.checkoutPrice(order);
+    if (price && acceptedPaymentAmount !== price.totalToSend)
+      throw new ConflictException(
+        'Review and accept the total including processing fees before paying. Update the app if the total is not shown.',
+      );
     if (order.paymentMethod === 'BANK_TRANSFER') return this.startCheckout(userId, id);
     return this.settle(userId, id);
   }
@@ -474,13 +508,18 @@ export class BillingService {
           }),
         );
       }
+      const price = external ? this.checkoutPrice(order) : undefined;
+      const received = external?.settledAmount
+        ? new Prisma.Decimal(external.settledAmount)
+        : order.amount;
+      const providerFeePayable = price ? received.sub(order.amount) : new Prisma.Decimal(0);
       await this.ledger.post(tx, `billing:${order.id}`, 'Bonde billing purchase', [
         {
           key: external
             ? systemKey('flutterwave-billing-clearing', order.currency)
             : walletKey(userId, order.currency),
           currency: order.currency,
-          amount: order.amount.negated(),
+          amount: external ? received.negated() : order.amount.negated(),
           ...(external ? {} : { userId }),
           kind: external ? 'EXTERNAL_CLEARING' : 'WALLET',
         },
@@ -490,7 +529,47 @@ export class BillingService {
           amount: order.amount,
           kind: 'BILLING_REVENUE',
         },
+        ...(providerFeePayable.gt(0)
+          ? [
+              {
+                key: systemKey('flutterwave-billing-fee-payable', order.currency),
+                currency: order.currency,
+                amount: providerFeePayable,
+                kind: 'LIABILITY',
+              },
+            ]
+          : []),
+        ...(!price && external && !received.equals(order.amount)
+          ? [
+              {
+                key: systemKey('legacy-billing-fees', order.currency),
+                currency: order.currency,
+                amount: received.sub(order.amount),
+                kind: 'EXPENSE',
+              },
+            ]
+          : []),
       ]);
+      if (price && providerFeePayable.gt(0))
+        await tx.financeInbox.upsert({
+          where: {
+            provider_reference: { provider: 'flutterwave', reference: `billing-fee:${order.id}` },
+          },
+          create: {
+            id: randomUUID(),
+            provider: 'flutterwave',
+            reference: `billing-fee:${order.id}`,
+            eventType: 'billing.fee.reconciliation',
+            status: 'REVIEW',
+            errorCode: 'PROVIDER_FEE_RECONCILIATION_REQUIRED',
+            payload: {
+              transactionId: Number(external!.id.split(':')[1]),
+              userId,
+              journalReference: `billing:${order.id}`,
+            },
+          },
+          update: {},
+        });
       await this.credits.initialize(tx, userId);
       const periodStart = new Date();
       const periodEnd = billingDate(periodStart, order.productId === PREMIUM_ANNUAL.id ? 12 : 1);
@@ -540,11 +619,26 @@ export class BillingService {
           status: 'SUCCESS',
           approvalStatus: 'APPROVED',
           approvedAt: periodStart,
-          amount: order.amount,
+          amount: price ? new Prisma.Decimal(price.totalToSend) : order.amount,
           currency: order.currency,
           description: order.kind === 'PREMIUM' ? 'BONDE Premium' : 'AI Credits',
           metadata: {
             live: true,
+            ...(price
+              ? {
+                  reference: `billing:${order.id}`,
+                  providerReference: `bonde-billing-${order.id}`,
+                  providerTransactionId: external!.id.split(':')[1],
+                  feeReviewReference: `billing-fee:${order.id}`,
+                  gross: price.totalToSend,
+                  settled: received.toFixed(2),
+                  providerFeePayable: providerFeePayable.toFixed(2),
+                  flutterwaveFee: price.flutterwaveFee,
+                  providerVat: price.vat,
+                  processingFee: price.providerFee,
+                  pricingVersion: price.version,
+                }
+              : {}),
             transactionType:
               order.kind === 'PREMIUM'
                 ? renewalDue
@@ -558,6 +652,7 @@ export class BillingService {
             billingFrequency: order.productId === PREMIUM_ANNUAL.id ? 'Annual' : 'Monthly',
             creditsPurchased: String(order.credits),
             packagePrice: order.amount.toFixed(2),
+            planPrice: order.amount.toFixed(2),
             paymentMethod: external ? 'Flutterwave bank transfer' : 'BONDE Wallet',
             ...(order.kind === 'PREMIUM'
               ? {
@@ -750,6 +845,35 @@ export class BillingService {
         'This unpaid offer has changed. Cancel it and review a new offer before paying.',
       );
   }
+  private checkoutPrice(order: {
+    amount: Prisma.Decimal;
+    checkoutPricing?: Prisma.JsonValue | null;
+  }) {
+    if (!order.checkoutPricing) return undefined;
+    const p = object(order.checkoutPricing);
+    const fields = [
+      'productAmount',
+      'totalToSend',
+      'providerFee',
+      'flutterwaveFee',
+      'vat',
+    ] as const;
+    if (
+      p.version !== 'ngn-checkout-v1' ||
+      p.currency !== 'NGN' ||
+      p.feeBearer !== 'customer' ||
+      fields.some((k) => typeof p[k] !== 'string' || !/^\d+\.\d{2}$/.test(p[k] as string))
+    )
+      throw new ConflictException('Purchase fee quote is invalid. Contact support.');
+    const price = p as ReturnType<typeof checkoutQuote>;
+    if (
+      !order.amount.equals(price.productAmount) ||
+      !order.amount.add(price.providerFee).equals(price.totalToSend) ||
+      !new Prisma.Decimal(price.flutterwaveFee).add(price.vat).equals(price.providerFee)
+    )
+      throw new ConflictException('Purchase fee quote is inconsistent. Contact support.');
+    return price;
+  }
   private view(order: {
     id: string;
     productId: string;
@@ -762,10 +886,13 @@ export class BillingService {
     transactionId: string | null;
     failureReason: string | null;
     createdAt: Date;
+    checkoutPricing?: Prisma.JsonValue | null;
   }) {
+    const pricing = this.checkoutPrice(order);
     return {
       ...order,
-      amount: order.amount.toFixed(2),
+      baseAmount: order.amount.toFixed(2),
+      amount: pricing?.totalToSend ?? order.amount.toFixed(2),
       productName: billingProduct(order.productId)?.name ?? order.productId,
     };
   }

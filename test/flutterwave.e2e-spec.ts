@@ -1,10 +1,13 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Prisma } from '@prisma/client';
 import { ConfigService } from '@nestjs/config';
 import { createHmac, randomUUID } from 'node:crypto';
+import { checkoutQuote } from '../src/modules/finance/deposit-pricing.js';
 import { ServiceProviderClient } from '../src/modules/finance/service-provider.client.js';
 import { FlutterwaveClient } from '../src/modules/finance/flutterwave.client.js';
 import { SudoClient, ProviderError } from '../src/modules/finance/providers.js';
 import { FinanceCapabilities } from '../src/modules/finance/finance-capabilities.service.js';
+import { FinanceEvents } from '../src/modules/finance/finance-events.service.js';
 import { FinanceWorker } from '../src/modules/finance/finance-worker.service.js';
 import {
   bootFinanceE2EApp,
@@ -13,6 +16,7 @@ import {
   executeFinance,
 } from './finance-fixtures.js';
 import {
+  SEED_CARD_ID,
   SEED_USER_ID,
   SEED_USER_EMAIL,
   seedBaseFixtures,
@@ -44,9 +48,18 @@ describe('Flutterwave banking and Sudo issuing financial boundaries', () => {
     invalidRecipient = false;
   let payment: Record<string, unknown>;
   let consentComplete = false;
-  const sudo = { call: vi.fn(async () => ({ _id: 'sudo-test-customer' })) };
+  const sudo = {
+    call: vi.fn(
+      async (
+        _path?: string,
+        _method?: string,
+        _body?: unknown,
+      ): Promise<Record<string, unknown>> => ({ _id: 'sudo-test-customer' }),
+    ),
+  };
   beforeEach(async () => {
     consentComplete = false;
+    sudo.call.mockReset().mockResolvedValue({ _id: 'sudo-test-customer' });
     transferStatus = 'SUCCESSFUL';
     loseTransfer = false;
     invalidRecipient = false;
@@ -87,7 +100,8 @@ describe('Flutterwave banking and Sudo issuing financial boundaries', () => {
       status: 'successful',
       currency: 'NGN',
       amount: 10000,
-      app_fee: 100,
+      app_fee: 200,
+      amount_settled: 9785,
       merchant_fee: 0,
       payment_type: 'bank_transfer',
       customer: { email: SEED_USER_EMAIL },
@@ -120,6 +134,14 @@ describe('Flutterwave banking and Sudo issuing financial boundaries', () => {
         }
         if (path === '/payments')
           return { link: 'https://checkout.flutterwave.com/v3/hosted/pay/fixture' };
+        if (path.startsWith('/transactions/fee?')) {
+          const amount = new URLSearchParams(path.split('?')[1]).get('amount')!;
+          return {
+            charge_amount: amount,
+            fee: new Prisma.Decimal(amount).mul('0.014').toDecimalPlaces(2).toString(),
+            currency: 'NGN',
+          };
+        }
         if (path.startsWith('/transactions/')) return payment;
         if (path === '/accounts/resolve')
           return { account_name: 'Test Recipient', account_number: '0123456789' };
@@ -171,6 +193,71 @@ describe('Flutterwave banking and Sudo issuing financial boundaries', () => {
       )?.balance.toFixed(2) ?? '0.00'
     );
   }
+  it('charges 1000 NGN total once for Verve issuance and rejects another network or a stale free quote', async () => {
+    await ready();
+    await ctx.http.post('/finance/identity/cardholder').send(legal).expect(201);
+    const c = ctx.app.get(ConfigService).get('finance');
+    Object.assign(c, {
+      ngnIssueFee: '1000.00',
+      ngnFundingSourceId: 'verve-source',
+      ngnSettlementId: 'verve-treasury',
+    });
+    await seedFinanceFunds(ctx, '2000.00');
+    await ctx.prisma.card.update({ where: { id: SEED_CARD_ID }, data: { status: 'CANCELLED' } });
+    await ctx.http
+      .post('/finance/quote')
+      .send({ kind: 'ISSUE', currency: 'NGN', brand: 'Verve', amount: '0.00', fee: '0.00' })
+      .expect(409);
+    await ctx.http
+      .post('/finance/quote')
+      .send({ kind: 'ISSUE', currency: 'NGN', brand: 'Visa', amount: '0.00', fee: '1000.00' })
+      .expect(400);
+    sudo.call.mockImplementation(async (path) => {
+      if (path === '/fundingsources/verve-source')
+        return {
+          type: 'gateway',
+          status: 'active',
+          jitGateway: {
+            authorizeByDefault: false,
+            url: 'https://api.example.test/api/finance/webhooks/sudo',
+          },
+        };
+      if (path === '/cards')
+        return {
+          _id: 'issued-verve',
+          brand: 'Verve',
+          status: 'active',
+          maskedPan: '************1234',
+          expiryYear: 2030,
+          expiryMonth: 12,
+        };
+      throw new Error('Unexpected fake issuer endpoint');
+    });
+    const key = randomUUID();
+    const first = await executeFinance(ctx, { kind: 'ISSUE', brand: 'Verve', fee: '1000.00' }, key);
+    expect(first.status).toBe(201);
+    const replay = await executeFinance(
+      ctx,
+      { kind: 'ISSUE', brand: 'Verve', fee: '1000.00' },
+      key,
+    );
+    expect(replay.body.id).toBe(first.body.id);
+    await ctx.app.get(FinanceWorker).process(first.body.id);
+    expect(await wallet()).toBe('1000.00');
+    expect(
+      (await ctx.prisma.financeOperation.findUniqueOrThrow({ where: { id: first.body.id } }))
+        .status,
+    ).toBe('SUCCEEDED');
+    expect(sudo.call.mock.calls.filter((args) => args[0] === '/cards')).toHaveLength(1);
+    const receipt = await ctx.prisma.transaction.findUniqueOrThrow({
+      where: { id: first.body.id },
+    });
+    expect(receipt.amount.toFixed(2)).toBe('1000.00');
+    expect(receipt.status).toBe('SUCCESS');
+    expect(
+      await ctx.prisma.financeJournal.count({ where: { reference: `issue:${first.body.id}` } }),
+    ).toBe(1);
+  });
   it('rejects invalid signed delivery even when a valid legacy hash is supplied', async () => {
     await webhook('ping', {}).expect(200);
     await ctx.raw
@@ -181,6 +268,67 @@ describe('Flutterwave banking and Sudo issuing financial boundaries', () => {
       .expect(401);
     expect(await ctx.prisma.financeInbox.count()).toBe(0);
   });
+  it('provides a neutral public bank return page without granting verification', async () => {
+    const result = await ctx.raw.get('/finance/identity/bank/return?status=successful').expect(200);
+    expect(result.headers['content-type']).toContain('text/html');
+    expect(result.headers['cache-control']).toBe('no-store');
+    expect(result.text).toContain('check your bank verification status');
+    expect(await ctx.prisma.financeCustomer.count()).toBe(0);
+  });
+  it('isolates consent retrieval from other users', async () => {
+    const otherId = randomUUID();
+    await ctx.prisma.profile.create({
+      data: {
+        id: otherId,
+        email: 'other-bank-local@example.test',
+        fullName: 'Local fixture',
+        emailVerified: true,
+      },
+    });
+    await ctx.prisma.financeCustomer.create({
+      data: {
+        userId: otherId,
+        bankStatus: 'PROCESSING',
+        bankingProvider: 'flutterwave',
+        flutterwaveCustomerCode: 'other-provider-reference',
+        identityRef: 'other-attempt',
+      },
+    });
+    await ctx.prisma.kycVerification.create({
+      data: {
+        id: randomUUID(),
+        userId: otherId,
+        provider: 'flutterwave',
+        status: 'PENDING',
+        providerRef: { bankIdentityId: 'other-attempt', consentUrlEnc: 'never-visible' },
+      },
+    });
+    const result = await ctx.http.get('/finance/identity/bank/consent').expect(200);
+    expect(result.body).toEqual({ processing: false });
+  });
+  it('accepts concurrent setup only once', async () => {
+    const results = await Promise.all([
+      ctx.http.post('/finance/identity/bank/flutterwave').send(setup),
+      ctx.http.post('/finance/identity/bank/flutterwave').send(setup),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
+    expect(
+      call.mock.calls.filter((args: unknown[]) => args[0] === '/bvn/verifications'),
+    ).toHaveLength(1);
+  });
+  it.each([
+    [{ dob: '31/01/1990' }, 'Use YYYY-MM-DD for your date of birth'],
+    [{ identityNumber: '12345678' }, 'Your identity number must contain exactly 11 digits'],
+  ])('explains invalid identity fields without regex jargon: %j', async (invalid, message) => {
+    const result = await ctx.http
+      .post('/finance/identity/bank/flutterwave')
+      .send({ ...setup, ...invalid })
+      .expect(400);
+    expect(JSON.stringify(result.body)).toContain(message);
+    expect(JSON.stringify(result.body)).not.toContain('regular expression');
+    expect(call).not.toHaveBeenCalled();
+    expect(await ctx.prisma.financeCustomer.count()).toBe(0);
+  });
   it('requires authentication and explicit consent before provider calls', async () => {
     await ctx.raw.post('/finance/identity/bank/flutterwave').send(setup).expect(401);
     await ctx.http
@@ -188,6 +336,67 @@ describe('Flutterwave banking and Sudo issuing financial boundaries', () => {
       .send({ ...setup, consent: false })
       .expect(400);
     expect(call).not.toHaveBeenCalled();
+  });
+  it('restores retry after a definite initiation rejection without granting verification', async () => {
+    call.mockRejectedValueOnce(new ProviderError(true, 400));
+    await ctx.http.post('/finance/identity/bank/flutterwave').send(setup).expect(503);
+    const customer = await ctx.prisma.financeCustomer.findUniqueOrThrow({
+      where: { userId: SEED_USER_ID },
+    });
+    expect(customer.bankStatus).toBe('PENDING');
+    expect(customer.identityRef).toBeNull();
+    expect(customer.identityHash).toBeNull();
+    expect(
+      (await ctx.prisma.kycVerification.findUniqueOrThrow({ where: { userId: SEED_USER_ID } }))
+        .status,
+    ).toBe('PENDING');
+    await ctx.http.post('/finance/identity/bank/flutterwave').send(setup).expect(201);
+  });
+  it('requires review after an unknown initiation outcome and never sends another POST', async () => {
+    call.mockRejectedValueOnce(new ProviderError(false, 0));
+    await ctx.http.post('/finance/identity/bank/flutterwave').send(setup).expect(503);
+    expect(
+      (await ctx.prisma.financeCustomer.findUniqueOrThrow({ where: { userId: SEED_USER_ID } }))
+        .bankStatus,
+    ).toBe('REVIEW');
+    await ctx.http.post('/finance/identity/bank/flutterwave').send(setup).expect(409);
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+  it('retains consent encrypted for its owner and clears it after verified completion', async () => {
+    await ctx.raw.get('/finance/identity/bank/consent').expect(401);
+    const initial = await ctx.http
+      .post('/finance/identity/bank/flutterwave')
+      .send(setup)
+      .expect(201);
+    const consent = await ctx.http.get('/finance/identity/bank/consent').expect(200);
+    expect(consent.headers['cache-control']).toBe('no-store');
+    expect(consent.body.consentUrl).toBe(initial.body.consentUrl);
+    const kyc = await ctx.prisma.kycVerification.findUniqueOrThrow({
+      where: { userId: SEED_USER_ID },
+    });
+    expect(JSON.stringify(kyc)).not.toContain(initial.body.consentUrl);
+    expect((kyc.providerRef as Record<string, unknown>).consentUrlEnc).toMatch(/^enc::/);
+    consentComplete = true;
+    await ctx.http.post('/finance/identity/reconcile').send({}).expect(201);
+    const complete = await ctx.http.get('/finance/identity/bank/consent').expect(200);
+    expect(complete.body.consentUrl).toBeUndefined();
+    expect(
+      (await ctx.prisma.kycVerification.findUniqueOrThrow({ where: { userId: SEED_USER_ID } }))
+        .providerRef,
+    ).not.toHaveProperty('consentUrlEnc');
+  });
+  it.each([
+    'https://evil.example/consent',
+    'https://user@myflutterwave.com/consent',
+    'https://myflutterwave.com:8443/consent',
+    'http://myflutterwave.com/consent',
+  ])('never exposes an untrusted provider consent URL: %s', async (url) => {
+    call.mockResolvedValueOnce({ reference: 'unsafe', url });
+    await ctx.http.post('/finance/identity/bank/flutterwave').send(setup).expect(503);
+    const consent = await ctx.http.get('/finance/identity/bank/consent').expect(200);
+    expect(consent.body.consentUrl).toBeUndefined();
+    await ctx.http.post('/finance/identity/bank/flutterwave').send(setup).expect(409);
+    expect(call).toHaveBeenCalledTimes(1);
   });
   it('binds provider-approved identity to Sudo and stores no raw BVN', async () => {
     await ctx.http.post('/finance/identity/bank/flutterwave').send(setup).expect(201);
@@ -255,7 +464,7 @@ describe('Flutterwave banking and Sudo issuing financial boundaries', () => {
     await webhook('charge.completed', { id: 9001, tx_ref: `bonde-wallet-${SEED_USER_ID}` }).expect(
       200,
     );
-    expect(await wallet()).toBe('10000.00');
+    expect(await wallet()).toBe('9593.13');
     expect(call).toHaveBeenCalledWith('/transactions/9001/verify');
     expect(
       await ctx.prisma.financeJournal.count({ where: { reference: 'flutterwave:deposit:9001' } }),
@@ -270,27 +479,167 @@ describe('Flutterwave banking and Sudo issuing financial boundaries', () => {
         ),
       ),
     );
-    expect(await wallet()).toBe('10000.00');
+    expect(await wallet()).toBe('9593.13');
     expect(
       await ctx.prisma.financeJournal.count({ where: { reference: 'flutterwave:deposit:9001' } }),
     ).toBe(1);
     const lines = await ctx.prisma.financeEntry.findMany({
       where: { journal: { reference: 'flutterwave:deposit:9001' } },
     });
-    expect(lines.reduce((sum, line) => sum + Number(line.amount), 0)).toBe(0);
+    expect(lines.reduce((sum, line) => sum.add(line.amount), new Prisma.Decimal(0)).isZero()).toBe(
+      true,
+    );
   });
-  it('can deduct only the verified provider deposit fee when configured', async () => {
+  it('charges both deposit fees to the customer regardless of the legacy bearer flag', async () => {
     await ready();
-    ctx.app.get(ConfigService).get('finance').flutterwaveDepositFeeBearer = 'customer';
+    ctx.app.get(ConfigService).get('finance').flutterwaveDepositFeeBearer = 'business';
     await webhook('charge.completed', { id: 9001, tx_ref: `bonde-wallet-${SEED_USER_ID}` }).expect(
       200,
     );
-    expect(await wallet()).toBe('9900.00');
+    expect(await wallet()).toBe('9593.13');
   });
+  it('quotes the amount to send and credits the requested net amount exactly once', async () => {
+    await ctx.raw.get('/wallet/deposit-quote?amount=10000').expect(401);
+    await ready();
+    const quote = await ctx.http.get('/wallet/deposit-quote?amount=10000').expect(200);
+    expect(quote.headers['cache-control']).toBe('no-store');
+    expect(quote.body).toMatchObject({
+      walletCredit: '10000.00',
+      bondeFee: '200.00',
+      totalToSend: '10424.12',
+      flutterwaveFee: '208.48',
+      vat: '15.64',
+    });
+    payment = {
+      ...payment,
+      amount: 10424.12,
+      charged_amount: 10424.12,
+      app_fee: 208.48,
+      amount_settled: 10200,
+    };
+    await Promise.all([
+      webhook('charge.completed', { id: 9001, tx_ref: `bonde-wallet-${SEED_USER_ID}` }).expect(200),
+      webhook('charge.completed', { id: 9001, tx_ref: `bonde-wallet-${SEED_USER_ID}` }).expect(200),
+    ]);
+    expect(await wallet()).toBe('10000.00');
+    const entries = await ctx.prisma.financeEntry.findMany({
+      where: { journal: { reference: 'flutterwave:deposit:9001' } },
+    });
+    expect(entries.find((x) => x.accountKey === 'system:deposit-fees:NGN')?.amount.toFixed(2)).toBe(
+      '200.00',
+    );
+    expect(entries.reduce((sum, x) => sum.add(x.amount), new Prisma.Decimal(0)).isZero()).toBe(
+      true,
+    );
+    const record = await ctx.prisma.transaction.findFirstOrThrow({
+      where: { userId: SEED_USER_ID, type: 'DEPOSIT' },
+    });
+    expect(record.metadata).toMatchObject({
+      gross: '10424.12',
+      depositFee: '200.00',
+      providerFee: '224.12',
+      providerVat: '15.64',
+      fee: '424.12',
+    });
+  });
+  it('reserves unreflected provider VAT for reconciliation without booking it as Bonde income', async () => {
+    await ready();
+    payment = { ...payment, amount_settled: 9800 };
+    await webhook('charge.completed', { id: 9001, tx_ref: `bonde-wallet-${SEED_USER_ID}` }).expect(
+      200,
+    );
+    await webhook('charge.completed', { id: 9001, tx_ref: `bonde-wallet-${SEED_USER_ID}` }).expect(
+      200,
+    );
+    expect(await wallet()).toBe('9593.13');
+    const payable = await ctx.prisma.financeAccount.findUniqueOrThrow({
+      where: { key: 'system:flutterwave-deposit-fee-payable:NGN' },
+    });
+    expect(payable.kind).toBe('LIABILITY');
+    expect(payable.balance.toFixed(2)).toBe('15.00');
+    expect(
+      await ctx.prisma.financeInbox.count({
+        where: { reference: 'deposit-fee:9001', status: 'REVIEW' },
+      }),
+    ).toBe(1);
+    expect(
+      (
+        await ctx.prisma.financeAccount.findUniqueOrThrow({
+          where: { key: 'system:deposit-fees:NGN' },
+        })
+      ).balance.toFixed(2),
+    ).toBe('191.87');
+  });
+  it('automatically reconciles a later provider VAT deduction without a second wallet debit', async () => {
+    await ready();
+    payment = { ...payment, amount_settled: 9800 };
+    await webhook('charge.completed', { id: 9001, tx_ref: `bonde-wallet-${SEED_USER_ID}` }).expect(
+      200,
+    );
+    const before = await wallet();
+    payment = { ...payment, amount_settled: 9785 };
+    await ctx.prisma.financeInbox.updateMany({
+      where: { reference: 'deposit-fee:9001' },
+      data: { updatedAt: new Date(Date.now() - 600000) },
+    });
+    await ctx.app.get(FinanceEvents).run();
+    await ctx.app.get(FinanceEvents).run();
+    expect(await wallet()).toBe(before);
+    expect(
+      (
+        await ctx.prisma.financeAccount.findUniqueOrThrow({
+          where: { key: 'system:flutterwave-deposit-fee-payable:NGN' },
+        })
+      ).balance.toFixed(2),
+    ).toBe('0.00');
+    expect(
+      (
+        await ctx.prisma.financeAccount.findUniqueOrThrow({
+          where: { key: 'system:flutterwave-clearing:NGN' },
+        })
+      ).balance.toFixed(2),
+    ).toBe('-9785.00');
+    expect(
+      await ctx.prisma.financeJournal.count({
+        where: { reference: 'flutterwave:deposit:9001:fees:9785.00' },
+      }),
+    ).toBe(1);
+    expect(
+      (
+        await ctx.prisma.financeInbox.findUniqueOrThrow({
+          where: { provider_reference: { provider: 'flutterwave', reference: 'deposit-fee:9001' } },
+        })
+      ).status,
+    ).toBe('PROCESSED');
+  });
+  it('does not credit without verified settlement evidence', async () => {
+    await ready();
+    payment = { ...payment, amount_settled: null };
+    await webhook('charge.completed', { id: 9001, tx_ref: `bonde-wallet-${SEED_USER_ID}` }).expect(
+      503,
+    );
+    expect(await wallet()).toBe('0.00');
+    expect(
+      await ctx.prisma.financeJournal.count({ where: { reference: 'flutterwave:deposit:9001' } }),
+    ).toBe(0);
+  });
+  it.each(['0', '-100', '1.001', 'not-money'])(
+    'rejects invalid deposit quotes: %s',
+    async (amount) => {
+      await ctx.http.get('/wallet/deposit-quote').query({ amount }).expect(400);
+    },
+  );
   it('credits separate transfers to the same permanent-account reference and deduplicates each provider transaction', async () => {
     await ready();
     const first = { ...payment };
-    const second = { ...payment, id: 9002, flw_ref: 'FLW-fixture-9002', amount: 2500, app_fee: 25 };
+    const second = {
+      ...payment,
+      id: 9002,
+      flw_ref: 'FLW-fixture-9002',
+      amount: 2500,
+      app_fee: 50,
+      amount_settled: 2446.25,
+    };
     const original = call.getMockImplementation() as (
       path: string,
       ...args: unknown[]
@@ -307,12 +656,14 @@ describe('Flutterwave banking and Sudo issuing financial boundaries', () => {
       webhook('charge.completed', { id: 9001, tx_ref }).expect(200),
       webhook('charge.completed', { id: 9002, tx_ref }).expect(200),
     ]);
-    expect(await wallet()).toBe('12500.00');
+    expect(await wallet()).toBe('11991.41');
     for (const id of [9001, 9002]) {
       const reference = `flutterwave:deposit:${id}`;
       expect(await ctx.prisma.financeJournal.count({ where: { reference } })).toBe(1);
       const entries = await ctx.prisma.financeEntry.findMany({ where: { journal: { reference } } });
-      expect(entries.reduce((sum, line) => sum + Number(line.amount), 0)).toBe(0);
+      expect(
+        entries.reduce((sum, line) => sum.add(line.amount), new Prisma.Decimal(0)).isZero(),
+      ).toBe(true);
     }
   });
   it.each([
@@ -413,21 +764,26 @@ describe('Flutterwave banking and Sudo issuing financial boundaries', () => {
     const id = response.body.id as string;
     const opened = await ctx.http
       .post(`/billing/orders/${id}/confirm`)
-      .send({ passcode: '1234' })
+      .send({ passcode: '1234', acceptedPaymentAmount: response.body.amount })
       .expect(201);
     expect(opened.body.checkout.provider).toBe('flutterwave');
     payment = {
       ...payment,
       id: 9010,
       tx_ref: `bonde-billing-${id}`,
-      amount: 5000,
+      amount: Number(response.body.amount),
+      charged_amount: Number(response.body.amount),
+      amount_settled: 5000,
       channel: 'bank_transfer',
     };
     return id;
   }
   it('reopens the same hosted checkout without another initialize POST', async () => {
     const id = await checkoutOrder();
-    await ctx.http.post(`/billing/orders/${id}/confirm`).send({ passcode: '1234' }).expect(201);
+    await ctx.http
+      .post(`/billing/orders/${id}/confirm`)
+      .send({ passcode: '1234', acceptedPaymentAmount: checkoutQuote('5000.00').totalToSend })
+      .expect(201);
     expect(call.mock.calls.filter((args: unknown[]) => args[0] === '/payments')).toHaveLength(1);
   });
   it('grants a hosted purchase once across callback/reconcile races without crediting or debiting the wallet', async () => {
@@ -446,6 +802,59 @@ describe('Flutterwave banking and Sudo issuing financial boundaries', () => {
     expect(
       await ctx.prisma.financeJournal.count({ where: { reference: 'flutterwave:deposit:9010' } }),
     ).toBe(0);
+  });
+  it('requires acknowledgement of the gross checkout total before a provider POST', async () => {
+    await seedFinanceFunds(ctx, '20000.00');
+    const response = await ctx.http
+      .post('/billing/orders')
+      .send({
+        productId: 'starter-10',
+        paymentMethod: 'BANK_TRANSFER',
+        idempotencyKey: randomUUID(),
+      })
+      .expect(201);
+    expect(response.body.baseAmount).toBe('5000.00');
+    expect(response.body.amount).toBe(checkoutQuote('5000.00').totalToSend);
+    await ctx.http
+      .post(`/billing/orders/${response.body.id}/confirm`)
+      .send({ passcode: '1234' })
+      .expect(409);
+    expect(call.mock.calls.filter((args: unknown[]) => args[0] === '/payments')).toHaveLength(0);
+  });
+  it('does not grant a priced hosted purchase when its settled net is below product value', async () => {
+    const id = await checkoutOrder();
+    payment.amount_settled = 4999.99;
+    await ctx.http.post(`/billing/orders/${id}/reconcile`).send({}).expect(409);
+    expect(await ctx.prisma.financeJournal.count({ where: { reference: `billing:${id}` } })).toBe(
+      0,
+    );
+  });
+  it('reconciles a later hosted checkout fee deduction once without changing wallet or credits', async () => {
+    const id = await checkoutOrder();
+    payment.amount_settled = 5005;
+    await ctx.http.post(`/billing/orders/${id}/reconcile`).send({}).expect(201);
+    const transaction = await ctx.prisma.billingOrder.findUniqueOrThrow({ where: { id } });
+    payment.amount_settled = 5000;
+    await ctx.prisma.financeInbox.updateMany({
+      where: { reference: `billing-fee:${id}` },
+      data: { updatedAt: new Date(Date.now() - 600000) },
+    });
+    await ctx.app.get(FinanceEvents).run();
+    await ctx.app.get(FinanceEvents).run();
+    expect(await wallet()).toBe('20000.00');
+    expect((await ctx.prisma.billingOrder.findUniqueOrThrow({ where: { id } })).transactionId).toBe(
+      transaction.transactionId,
+    );
+    expect(
+      (
+        await ctx.prisma.financeAccount.findUniqueOrThrow({
+          where: { key: 'system:flutterwave-billing-fee-payable:NGN' },
+        })
+      ).balance.toFixed(2),
+    ).toBe('0.00');
+    expect(
+      await ctx.prisma.financeJournal.count({ where: { reference: `billing:${id}:fees:5000.00` } }),
+    ).toBe(1);
   });
   it('does not grant a hosted purchase when provider amount differs from the quote', async () => {
     const id = await checkoutOrder();

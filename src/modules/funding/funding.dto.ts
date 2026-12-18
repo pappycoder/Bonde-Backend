@@ -112,3 +112,34 @@ export class WalletBudgetDto {
   @ApiProperty({ type: [WalletBudgetAllocationDto] })
   allocations: WalletBudgetAllocationDto[];
 }
+
+export class DepositQuoteDto {
+  @ApiProperty()
+  version: string;
+  @ApiProperty()
+  currency: 'NGN';
+  @ApiProperty()
+  feeBearer: 'customer';
+  @ApiProperty()
+  walletCredit: string;
+  @ApiProperty()
+  bondeFee: string;
+  @ApiProperty()
+  flutterwaveFee: string;
+  @ApiProperty()
+  vat: string;
+  @ApiProperty()
+  providerFee: string;
+  @ApiProperty()
+  totalFees: string;
+  @ApiProperty()
+  totalToSend: string;
+  @ApiProperty()
+  bondeRate: string;
+  @ApiProperty()
+  flutterwaveRate: string;
+  @ApiProperty()
+  vatRate: string;
+  @ApiProperty()
+  estimated: boolean;
+}
